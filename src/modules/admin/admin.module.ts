@@ -6,6 +6,7 @@ import { UpdatesModule } from '../updates/updates.module';
 import { SyncModule } from '../sync/sync.module';
 import { CategoryModule } from '../categories/category.module';
 import { PaymentsModule } from '../payments/payments.module';
+import { GeoModule } from '../geo/geo.module';
 import { AdminController } from './admin.controller';
 
 @Module({
@@ -17,6 +18,7 @@ import { AdminController } from './admin.controller';
     SyncModule,
     CategoryModule,
     PaymentsModule,
+    GeoModule,
   ],
   controllers: [AdminController],
 })

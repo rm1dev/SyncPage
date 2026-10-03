@@ -49,6 +49,7 @@ type ProductManifestItem = {
   id: string;
   title: string;
   price: number;
+  specialPrice?: number | null;
   description?: string | null;
   updatedAt: string;
   idempotencyKey: string;
@@ -331,17 +332,29 @@ export class SyncPullService implements OnModuleInit, OnModuleDestroy {
       if (!p?.id || !p.idempotencyKey) continue;
       try {
         if (await this.apply.alreadyProcessed(p.idempotencyKey)) continue;
+
+        // همان قاعده سمت RMQ: قیمت ویژه بزرگ‌تر از قیمت اصلی پذیرفته نمی‌شود.
+        let specialPrice = p.specialPrice ?? null;
+        if (specialPrice != null && specialPrice > p.price) {
+          this.logger.warn(
+            `Ignoring invalid specialPrice on HTTP pull: ${p.id} (specialPrice=${specialPrice} > price=${p.price})`,
+          );
+          specialPrice = null;
+        }
+
         await this.prisma.product.upsert({
           where: { id: p.id },
           create: {
             id: p.id,
             title: p.title,
             price: p.price,
+            specialPrice,
             description: p.description,
           },
           update: {
             title: p.title,
             price: p.price,
+            specialPrice,
             description: p.description,
           },
         });

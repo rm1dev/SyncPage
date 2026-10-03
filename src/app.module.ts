@@ -10,6 +10,7 @@ import { AdminModule } from './modules/admin/admin.module';
 import { NodesModule } from './modules/nodes/nodes.module';
 import { HealthController } from './common/health.controller';
 import { PaymentsModule } from './modules/payments/payments.module';
+import { GeoModule } from './modules/geo/geo.module';
 import { isMaster } from './config/role';
 
 @Module({
@@ -26,6 +27,7 @@ import { isMaster } from './config/role';
     DeploymentModule,
     SyncModule,
     StaticModule,
+    GeoModule,
     // پنل ادمین + مدیریت نود فقط روی Master
     ...(isMaster() ? [AdminModule, NodesModule] : []),
   ],

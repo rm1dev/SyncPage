@@ -1,4 +1,8 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { isMaster } from '../../config/role';
@@ -47,15 +51,64 @@ export class ProductService {
     return product;
   }
 
+  /**
+   * قیمت نهایی: اگر قیمت ویژه تعریف شده باشد همان، در غیر این صورت قیمت اصلی.
+   * این قاعده تنها یک‌بار اینجا تعریف می‌شود تا API عمومی، سینک و درگاه پرداخت
+   * هرگز با هم اختلاف پیدا نکنند.
+   */
+  finalPrice(product: { price: number; specialPrice?: number | null }): number {
+    return product.specialPrice ?? product.price;
+  }
+
+  /**
+   * قاعده «قیمت ویژه نباید از قیمت اصلی بیشتر باشد».
+   * specialPrice خالی (null) مجاز است و برابری با قیمت اصلی هم مجاز است.
+   */
+  private assertSpecialPrice(
+    price: number,
+    specialPrice: number | null | undefined,
+  ): void {
+    if (specialPrice != null && specialPrice > price) {
+      throw new BadRequestException('قیمت ویژه نباید از قیمت اصلی بیشتر باشد');
+    }
+  }
+
+  /** خروجی امن (snake_case) برای API عمومی محصولات. */
+  serialize(product: {
+    id: string;
+    title: string;
+    description: string | null;
+    price: number;
+    specialPrice?: number | null;
+  }) {
+    return {
+      id: product.id,
+      title: product.title,
+      description: product.description,
+      price: product.price,
+      special_price: product.specialPrice ?? null,
+      final_price: this.finalPrice(product),
+    };
+  }
+
   async create(data: {
     title: string;
     price: number;
+    specialPrice?: number | null;
     description?: string | null;
   }) {
+    const price = Math.max(100, Math.floor(data.price));
+    const specialPrice =
+      data.specialPrice == null
+        ? null
+        : Math.max(100, Math.floor(data.specialPrice));
+    this.assertSpecialPrice(price, specialPrice);
+
     const product = await this.prisma.product.create({
       data: {
         title: data.title.trim(),
-        price: Math.max(100, Math.floor(data.price)),
+        price,
+        specialPrice,
         description: data.description?.trim() || null,
       },
     });
@@ -72,16 +125,33 @@ export class ProductService {
     data: {
       title?: string;
       price?: number;
+      specialPrice?: number | null;
       description?: string | null;
     },
   ) {
-    await this.getById(id);
+    const existing = await this.getById(id);
+
+    // قاعده روی مقادیر نهایی (پس از اعمال تغییرات) بررسی می‌شود تا وقتی فقط یکی
+    // از دو قیمت ارسال می‌شود هم نقض نشود.
+    const nextPrice =
+      data.price !== undefined
+        ? Math.max(100, Math.floor(data.price))
+        : existing.price;
+    const nextSpecialPrice =
+      data.specialPrice !== undefined
+        ? data.specialPrice == null
+          ? null
+          : Math.max(100, Math.floor(data.specialPrice))
+        : existing.specialPrice;
+    this.assertSpecialPrice(nextPrice, nextSpecialPrice);
+
     const product = await this.prisma.product.update({
       where: { id },
       data: {
         ...(data.title !== undefined ? { title: data.title.trim() } : {}),
-        ...(data.price !== undefined
-          ? { price: Math.max(100, Math.floor(data.price)) }
+        ...(data.price !== undefined ? { price: nextPrice } : {}),
+        ...(data.specialPrice !== undefined
+          ? { specialPrice: nextSpecialPrice }
           : {}),
         ...(data.description !== undefined
           ? { description: data.description?.trim() || null }
@@ -122,6 +192,7 @@ export class ProductService {
     id: string;
     title: string;
     price: number;
+    specialPrice: number | null;
     description: string | null;
   }) {
     await this.prisma.outboxEvent.create({
@@ -135,6 +206,7 @@ export class ProductService {
             id: product.id,
             title: product.title,
             price: product.price,
+            specialPrice: product.specialPrice,
             description: product.description,
           },
         },

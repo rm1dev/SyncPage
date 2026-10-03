@@ -269,6 +269,7 @@ model Product {
   id           String        @id @default(uuid())
   title        String
   price        Int           // قیمت به تومان
+  specialPrice Int?          // قیمت ویژه به تومان (خالی = استفاده از قیمت اصلی)
   description  String?
   createdAt    DateTime      @default(now())
   updatedAt    DateTime      @updatedAt

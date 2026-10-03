@@ -552,6 +552,7 @@ export class DeploymentService implements OnModuleInit {
         id: p.id,
         title: p.title,
         price: p.price,
+        specialPrice: p.specialPrice,
         description: p.description,
         updatedAt: p.updatedAt.toISOString(),
         idempotencyKey: `product:${p.id}:${p.updatedAt.getTime()}`,

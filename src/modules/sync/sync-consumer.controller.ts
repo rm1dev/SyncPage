@@ -245,6 +245,7 @@ export class SyncConsumerController {
         id: string;
         title: string;
         price: number;
+        specialPrice: number | null;
         description: string | null;
       };
     },
@@ -274,17 +275,29 @@ export class SyncConsumerController {
       if (payload.action === 'delete') {
         await this.prisma.product.deleteMany({ where: { id: payload.id } });
       } else if (payload.product) {
+        // قاعده «قیمت ویژه نباید از قیمت اصلی بیشتر باشد» سمت Edge هم اعمال می‌شود
+        // تا یک payload نامعتبر از سینک نتواند ردیف مغایر با قاعده بسازد.
+        let specialPrice = payload.product.specialPrice ?? null;
+        if (specialPrice != null && specialPrice > payload.product.price) {
+          this.logger.warn(
+            `Ignoring invalid specialPrice on edge sync: ${payload.id} (specialPrice=${specialPrice} > price=${payload.product.price})`,
+          );
+          specialPrice = null;
+        }
+
         await this.prisma.product.upsert({
           where: { id: payload.product.id },
           create: {
             id: payload.product.id,
             title: payload.product.title,
             price: payload.product.price,
+            specialPrice,
             description: payload.product.description,
           },
           update: {
             title: payload.product.title,
             price: payload.product.price,
+            specialPrice,
             description: payload.product.description,
           },
         });

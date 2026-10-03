@@ -41,6 +41,7 @@ import { CategoryService } from '../categories/category.service';
 import { ProductService } from '../payments/product.service';
 import { PaymentService } from '../payments/payment.service';
 import { PaypingService } from '../payments/payping.service';
+import { GeoService } from '../geo/geo.service';
 import { PaymentStatus } from '@prisma/client';
 
 @Controller('spadmin')
@@ -59,6 +60,7 @@ export class AdminController {
     private readonly products: ProductService,
     private readonly payments: PaymentService,
     private readonly payping: PaypingService,
+    private readonly geo: GeoService,
   ) {}
 
   private groupByCategory<
@@ -91,7 +93,12 @@ export class AdminController {
   private paginationView(
     path: string,
     filters: Record<string, string | undefined>,
-    pagination: { page: number; pageSize: number; total: number; totalPages: number },
+    pagination: {
+      page: number;
+      pageSize: number;
+      total: number;
+      totalPages: number;
+    },
   ) {
     const buildUrl = (targetPage: number) => {
       const params = new URLSearchParams();
@@ -639,6 +646,10 @@ export class AdminController {
       return {
         ...p,
         formattedPrice: p.price.toLocaleString('fa-IR'),
+        formattedSpecialPrice:
+          p.specialPrice != null
+            ? p.specialPrice.toLocaleString('fa-IR')
+            : null,
         jalaliDate,
       };
     });
@@ -656,11 +667,31 @@ export class AdminController {
     };
   }
 
+  /**
+   * قیمت ویژه اختیاری است: مقدار خالی یعنی «قیمت ویژه ندارد» و null ذخیره می‌شود.
+   * قیمت ویژه نباید از قیمت اصلی بیشتر باشد.
+   */
+  private parseSpecialPrice(
+    value: string | undefined,
+    price: number,
+  ): number | null {
+    if (value == null || !value.toString().trim()) return null;
+    const num = parseInt(value.toString().trim(), 10);
+    if (isNaN(num) || num < 100) {
+      throw new BadRequestException('قیمت ویژه معتبر نیست (حداقل ۱۰۰ تومان)');
+    }
+    if (num > price) {
+      throw new BadRequestException('قیمت ویژه نباید از قیمت اصلی بیشتر باشد');
+    }
+    return num;
+  }
+
   @Post('products')
   @UseGuards(AdminTokenGuard)
   async createProduct(
     @Body('title') title: string,
     @Body('price') price: string,
+    @Body('specialPrice') specialPrice: string,
     @Body('description') description: string,
     @Res() res: Response,
   ) {
@@ -674,9 +705,11 @@ export class AdminController {
           'مبلغ محصول معتبر نیست (حداقل ۱۰۰ تومان)',
         );
       }
+      const numSpecialPrice = this.parseSpecialPrice(specialPrice, numPrice);
       await this.products.create({
         title,
         price: numPrice,
+        specialPrice: numSpecialPrice,
         description,
       });
       return res.redirect(
@@ -695,6 +728,7 @@ export class AdminController {
     @Param('id') id: string,
     @Body('title') title: string,
     @Body('price') price: string,
+    @Body('specialPrice') specialPrice: string,
     @Body('description') description: string,
     @Res() res: Response,
   ) {
@@ -708,9 +742,11 @@ export class AdminController {
           'مبلغ محصول معتبر نیست (حداقل ۱۰۰ تومان)',
         );
       }
+      const numSpecialPrice = this.parseSpecialPrice(specialPrice, numPrice);
       await this.products.update(id, {
         title,
         price: numPrice,
+        specialPrice: numSpecialPrice,
         description,
       });
       return res.redirect(
@@ -1135,19 +1171,69 @@ export class AdminController {
   @Get('settings')
   @UseGuards(AdminTokenGuard)
   @Render('admin/settings')
-  async settingsPage(@Query('flash') flash?: string) {
-    const [kavenegarApiKey, paypingApiToken] = await Promise.all([
-      this.kavenegar.getApiKey(),
-      this.payping.getApiToken(),
-    ]);
+  async settingsPage(
+    @Query('flash') flash?: string,
+    @Query('error') error?: string,
+  ) {
+    const [kavenegarApiKey, paypingApiToken, geoConfig, geoLastSyncedAt] =
+      await Promise.all([
+        this.kavenegar.getApiKey(),
+        this.payping.getApiToken(),
+        this.geo.getConfig(),
+        this.geo.getLastSyncedAt(),
+      ]);
+
+    const geoLastSyncFa = geoLastSyncedAt
+      ? formatJalaliDateTime(geoLastSyncedAt)
+      : null;
+
     return {
       layout: 'main',
       title: 'تنظیمات سیستم',
       active: 'settings',
       kavenegarApiKey,
       paypingApiToken,
+      geoUrl: geoConfig.url,
+      geoToken: geoConfig.token,
+      geoLastSyncFa,
       flash,
+      error,
     };
+  }
+
+  @Post('settings/geo')
+  @UseGuards(AdminTokenGuard)
+  async saveGeoSettings(
+    @Body('url') url: string,
+    @Body('token') token: string,
+    @Res() res: Response,
+  ) {
+    await this.geo.setConfig({
+      url: url || '',
+      token: token || '',
+    });
+    return res.redirect(
+      '/spadmin/settings?flash=' +
+        encodeURIComponent('تنظیمات استان/شهر ذخیره شد'),
+    );
+  }
+
+  @Post('settings/geo/sync')
+  @UseGuards(AdminTokenGuard)
+  async syncGeoNow(@Res() res: Response) {
+    const result = await this.geo.syncNow('manual');
+    if (!result.ok) {
+      return res.redirect(
+        '/spadmin/settings?error=' +
+          encodeURIComponent(result.error || 'خطا در سینک استان/شهر'),
+      );
+    }
+    return res.redirect(
+      '/spadmin/settings?flash=' +
+        encodeURIComponent(
+          `سینک استان/شهر انجام شد (${result.provinces} استان، ${result.cities} شهر)`,
+        ),
+    );
   }
 
   @Post('settings/kavenegar')
@@ -1185,7 +1271,10 @@ export class AdminController {
   ) {
     try {
       let rawDomain = this.config.get<string>('domain') || 'land.sikaap.com';
-      if (rawDomain.includes('localhost') || rawDomain.startsWith('127.0.0.1')) {
+      if (
+        rawDomain.includes('localhost') ||
+        rawDomain.startsWith('127.0.0.1')
+      ) {
         rawDomain = 'land.sikaap.com';
       }
       const domain = rawDomain.replace(/^https?:\/\//, '').replace(/\/$/, '');
@@ -1320,13 +1409,17 @@ export class AdminController {
       startDate,
       endDate,
       payments,
-      pagination: this.paginationView('/spadmin/payments', {
-        formId,
-        productId,
-        status,
-        startDate,
-        endDate,
-      }, result.pagination),
+      pagination: this.paginationView(
+        '/spadmin/payments',
+        {
+          formId,
+          productId,
+          status,
+          startDate,
+          endDate,
+        },
+        result.pagination,
+      ),
       stats: {
         totalCount: result.pagination.total,
         completedCount: result.stats.completedCount,
@@ -1485,13 +1578,17 @@ export class AdminController {
       otpFilter,
       utmFilter,
       submissions,
-      pagination: this.paginationView('/spadmin/submissions', {
-        formId,
-        startDate,
-        endDate,
-        otpFilter,
-        utmFilter,
-      }, result.pagination),
+      pagination: this.paginationView(
+        '/spadmin/submissions',
+        {
+          formId,
+          startDate,
+          endDate,
+          otpFilter,
+          utmFilter,
+        },
+        result.pagination,
+      ),
     };
   }
 

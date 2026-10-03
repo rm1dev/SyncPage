@@ -12,6 +12,7 @@ import { WebhookService } from './webhook.service';
 import { KavenegarService } from './kavenegar.service';
 import { CategoryService } from '../categories/category.service';
 import { PaypingService } from '../payments/payping.service';
+import { ProductService } from '../payments/product.service';
 import { CreateFormDto, UpdateFormDto } from './dto/form.dto';
 
 @Injectable()
@@ -23,6 +24,7 @@ export class FormEngineService {
     private readonly kavenegar: KavenegarService,
     private readonly categories: CategoryService,
     private readonly payping: PaypingService,
+    private readonly products: ProductService,
   ) {}
 
   list() {
@@ -429,6 +431,8 @@ export class FormEngineService {
         });
 
         if (product) {
+          // قیمت نهایی (با احتساب قیمت ویژه) مبنای پرداخت و تایید تراکنش است
+          const amount = this.products.finalPrice(product);
           let rawDomain = process.env.DOMAIN || originHost || 'land.sikaap.com';
           if (
             rawDomain.includes('localhost') ||
@@ -448,13 +452,13 @@ export class FormEngineService {
               formId: form.id,
               productId: product.id,
               edgeNodeId: localEdgeNodeId,
-              amount: product.price,
+              amount,
               status: 'PENDING',
             },
           });
 
           const payResult = await this.payping.createPayment({
-            amount: product.price,
+            amount,
             returnUrl,
             clientRefId: payment.id,
             isReversible: true,
@@ -542,6 +546,9 @@ export class FormEngineService {
         );
       }
 
+      // قیمت نهایی (با احتساب قیمت ویژه) مبنای پرداخت و تایید تراکنش است
+      const amount = this.products.finalPrice(product);
+
       const { submission, payment } = await this.prisma.$transaction(
         async (tx) => {
           const created = await tx.formSubmission.create({
@@ -559,7 +566,7 @@ export class FormEngineService {
               formId: form.id,
               productId: product.id,
               edgeNodeId: localEdgeNodeId,
-              amount: product.price,
+              amount,
               status: 'PENDING',
             },
           });
@@ -611,7 +618,7 @@ export class FormEngineService {
             : undefined;
 
       const payResult = await this.payping.createPayment({
-        amount: product.price,
+        amount,
         returnUrl,
         clientRefId: payment.id,
         isReversible: true,
