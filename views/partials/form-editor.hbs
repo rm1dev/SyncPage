@@ -148,6 +148,33 @@
         </small>
       </div>
 
+      <div class="form-group text-left">
+        <label class="form-label" for="webhookMethod">متد درخواست وب‌هوک</label>
+        <select class="form-control" id="webhookMethod" name="webhookMethod" dir="ltr">
+          <option value="GET" {{#if (eq form.webhookMethod 'GET')}}selected{{/if}}>GET</option>
+          <option value="POST" {{#if (eq form.webhookMethod 'POST')}}selected{{/if}}>POST</option>
+          <option value="PUT" {{#if (eq form.webhookMethod 'PUT')}}selected{{/if}}>PUT</option>
+        </select>
+        <small>در GET فقط پارامترهای آدرس و UTM ارسال می‌شوند و بدنه‌ای ارسال نمی‌شود. در POST و PUT اطلاعات با قالب JSON ارسال می‌شوند؛ تغییر Content-Type قالب بدنه را تغییر نمی‌دهد.</small>
+      </div>
+      <div class="form-group text-left" id="webhook-header-editor">
+        <label class="form-label">هدرهای سفارشی وب‌هوک</label>
+        <small>مقادیر ذخیره‌شده نمایش داده نمی‌شوند؛ برای حفظ مقدار قبلی، مقدار را خالی بگذارید. برای حذف هدر از دکمه حذف استفاده کنید. با هدر سفارشی، جزئیات پاسخ در گزارش ثبت نمی‌شود.</small>
+        <input type="hidden" name="webhookHeaderRows" id="webhookHeaderRows" value="[]" />
+        <div id="webhook-header-list">
+          {{#each form.webhookHeaderNames}}
+            <div class="grid-2 webhook-header-row" style="margin-top: .5rem;">
+              <input class="form-control webhook-header-name" dir="ltr" aria-label="نام هدر" value="{{this}}" maxlength="128" />
+              <div style="display:flex; gap:.5rem; min-width:0;">
+                <input type="password" class="form-control webhook-header-value" dir="ltr" aria-label="مقدار هدر" autocomplete="new-password" maxlength="4096" placeholder="خالی: حفظ مقدار قبلی" />
+                <button type="button" class="btn btn-secondary" onclick="removeWebhookHeader(this)">حذف</button>
+              </div>
+            </div>
+          {{/each}}
+        </div>
+        <button type="button" class="btn btn-secondary" onclick="addWebhookHeader()">افزودن هدر</button>
+      </div>
+
       <div id="integration-fields">
         <div class="form-group text-left">
           <label class="form-label" for="webhookUrl">آدرس وب‌هوک (Webhook URL)</label>

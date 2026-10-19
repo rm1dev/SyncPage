@@ -535,6 +535,7 @@ export class DeploymentService implements OnModuleInit {
         slug: f.slug,
         body: f.body,
         webhookUrl: f.webhookUrl,
+        webhookMethod: f.webhookMethod,
         googleSheetUrl: f.googleSheetUrl,
         googleSheetMeta: f.googleSheetMeta,
         otpEnabled: f.otpEnabled,

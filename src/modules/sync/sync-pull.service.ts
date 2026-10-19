@@ -33,6 +33,7 @@ type FormManifestItem = {
   updatedAt: string;
   idempotencyKey: string;
   webhookUrl?: string | null;
+  webhookMethod?: string;
   googleSheetUrl?: string | null;
   googleSheetMeta?: unknown;
   otpEnabled?: boolean | null;
@@ -400,6 +401,9 @@ export class SyncPullService implements OnModuleInit, OnModuleDestroy {
             slug: f.slug,
             body: f.body as Prisma.InputJsonValue,
             webhookUrl: f.webhookUrl || null,
+            ...(f.webhookMethod !== undefined
+              ? { webhookMethod: f.webhookMethod }
+              : {}),
             googleSheetUrl: f.googleSheetUrl || null,
             googleSheetMeta: f.googleSheetMeta
               ? (f.googleSheetMeta as Prisma.InputJsonValue)
@@ -420,6 +424,9 @@ export class SyncPullService implements OnModuleInit, OnModuleDestroy {
             slug: f.slug,
             body: f.body as Prisma.InputJsonValue,
             webhookUrl: f.webhookUrl || null,
+            ...(f.webhookMethod !== undefined
+              ? { webhookMethod: f.webhookMethod }
+              : {}),
             googleSheetUrl: f.googleSheetUrl || null,
             googleSheetMeta: f.googleSheetMeta
               ? (f.googleSheetMeta as Prisma.InputJsonValue)

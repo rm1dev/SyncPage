@@ -1,0 +1,3 @@
+ALTER TABLE "Form"
+ADD COLUMN "webhookMethod" TEXT NOT NULL DEFAULT 'POST',
+ADD COLUMN "webhookHeaders" JSONB;

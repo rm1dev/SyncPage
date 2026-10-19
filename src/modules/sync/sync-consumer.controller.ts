@@ -169,6 +169,9 @@ export class SyncConsumerController {
             slug: payload.form.slug,
             body: payload.form.body as Prisma.InputJsonValue,
             webhookUrl: payload.form.webhookUrl || null,
+            ...(payload.form.webhookMethod !== undefined
+              ? { webhookMethod: payload.form.webhookMethod }
+              : {}),
             googleSheetUrl: payload.form.googleSheetUrl || null,
             googleSheetMeta: payload.form.googleSheetMeta
               ? (payload.form.googleSheetMeta as Prisma.InputJsonValue)
@@ -189,6 +192,9 @@ export class SyncConsumerController {
             slug: payload.form.slug,
             body: payload.form.body as Prisma.InputJsonValue,
             webhookUrl: payload.form.webhookUrl || null,
+            ...(payload.form.webhookMethod !== undefined
+              ? { webhookMethod: payload.form.webhookMethod }
+              : {}),
             googleSheetUrl: payload.form.googleSheetUrl || null,
             googleSheetMeta: payload.form.googleSheetMeta
               ? (payload.form.googleSheetMeta as Prisma.InputJsonValue)

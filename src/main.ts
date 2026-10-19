@@ -15,6 +15,7 @@ async function bootstrap() {
   app.useGlobalPipes(
     new ValidationPipe({
       whitelist: true,
+      validationError: { target: false, value: false },
       transform: true,
       forbidNonWhitelisted: false,
     }),

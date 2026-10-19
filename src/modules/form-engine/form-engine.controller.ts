@@ -15,6 +15,7 @@ import { AdminTokenGuard } from '../../common/guards/admin-token.guard';
 import { MasterOnlyGuard } from '../../common/guards/master-only.guard';
 import { CreateFormDto, UpdateFormDto } from './dto/form.dto';
 import { FormEngineService } from './form-engine.service';
+import { safeForm } from './webhook-config';
 
 @Controller('api/forms')
 export class FormEngineController {
@@ -62,26 +63,26 @@ export class FormEngineController {
 
   @Get()
   @UseGuards(MasterOnlyGuard, AdminTokenGuard)
-  list() {
+  async list() {
     return this.forms.list();
   }
 
   @Get(':id')
   @UseGuards(MasterOnlyGuard, AdminTokenGuard)
-  get(@Param('id') id: string) {
-    return this.forms.getById(id);
+  async get(@Param('id') id: string) {
+    return safeForm(await this.forms.getById(id));
   }
 
   @Post()
   @UseGuards(MasterOnlyGuard, AdminTokenGuard)
-  create(@Body() dto: CreateFormDto) {
-    return this.forms.create(dto);
+  async create(@Body() dto: CreateFormDto) {
+    return safeForm(await this.forms.create(dto));
   }
 
   @Put(':id')
   @UseGuards(MasterOnlyGuard, AdminTokenGuard)
-  update(@Param('id') id: string, @Body() dto: UpdateFormDto) {
-    return this.forms.update(id, dto);
+  async update(@Param('id') id: string, @Body() dto: UpdateFormDto) {
+    return safeForm(await this.forms.update(id, dto));
   }
 
   @Delete(':id')

@@ -22,6 +22,11 @@ import { existsSync, mkdirSync } from 'fs';
 import { join } from 'path';
 import { AdminTokenGuard } from '../../common/guards/admin-token.guard';
 import { FormEngineService } from '../form-engine/form-engine.service';
+import {
+  adminWebhookHeaders,
+  safeForm,
+  webhookMethod,
+} from '../form-engine/webhook-config';
 import { DeploymentService } from '../deployment/deployment.service';
 import { NodesService } from '../nodes/nodes.service';
 import { VersionService } from '../updates/version.service';
@@ -338,7 +343,9 @@ export class AdminController {
       this.products.list(),
     ]);
 
+    const safeForms = rawForms.map(safeForm);
     let form: any = {
+      webhookMethod: 'POST',
       otpEnabled: false,
       otpField: 'mobile',
       otpTemplate: 'verify',
@@ -363,7 +370,7 @@ export class AdminController {
 
     if (editId) {
       try {
-        form = await this.forms.getById(editId);
+        form = safeForm(await this.forms.getById(editId));
         const meta: any = form.googleSheetMeta || {};
         bodyJson = JSON.stringify(form.body, null, 2);
         columnMappingJson = meta.columns
@@ -376,14 +383,14 @@ export class AdminController {
           layout: 'main',
           title: 'مدیریت فرم‌ها',
           active: 'forms',
-          forms: rawForms.map((item) => ({
+          forms: safeForms.map((item) => ({
             ...item,
             fieldCount: Array.isArray(item.body) ? item.body.length : 0,
             submissionCount: item._count.submissions,
             hasSubmissions: item._count.submissions > 0,
           })),
           formGroups: this.groupByCategory(
-            rawForms.map((item) => ({
+            safeForms.map((item) => ({
               ...item,
               fieldCount: Array.isArray(item.body) ? item.body.length : 0,
               submissionCount: item._count.submissions,
@@ -421,14 +428,14 @@ export class AdminController {
       layout: 'main',
       title: 'مدیریت فرم‌ها',
       active: 'forms',
-      forms: rawForms.map((item) => ({
+      forms: safeForms.map((item) => ({
         ...item,
         fieldCount: Array.isArray(item.body) ? item.body.length : 0,
         submissionCount: item._count.submissions,
         hasSubmissions: item._count.submissions > 0,
       })),
       formGroups: this.groupByCategory(
-        rawForms.map((item) => ({
+        safeForms.map((item) => ({
           ...item,
           fieldCount: Array.isArray(item.body) ? item.body.length : 0,
           submissionCount: item._count.submissions,
@@ -534,6 +541,8 @@ export class AdminController {
         key: body.key,
         slug: body.slug,
         body: fields,
+        webhookMethod: webhookMethod(body.webhookMethod),
+        webhookHeaders: adminWebhookHeaders(body.webhookHeaderRows),
         webhookUrl: body.webhookUrl || null,
         googleSheetUrl: body.googleSheetUrl || null,
         googleSheetMeta: columnMapping
@@ -560,7 +569,8 @@ export class AdminController {
         '/spadmin/forms?flash=' + encodeURIComponent('فرم ذخیره شد'),
       );
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Save failed';
+      const message =
+        'ذخیره فرم ناموفق بود؛ تنظیمات و هدرهای وب‌هوک را بررسی کنید.';
       return res
         .status(400)
         .redirect(`/spadmin/forms?new=1&error=${encodeURIComponent(message)}`);
@@ -579,7 +589,16 @@ export class AdminController {
       const columnMapping = body.columnMapping
         ? JSON.parse(body.columnMapping)
         : null;
+      const stored = await this.forms.getById(id);
       await this.forms.update(id, {
+        webhookMethod:
+          body.webhookMethod === undefined
+            ? undefined
+            : webhookMethod(body.webhookMethod),
+        webhookHeaders: adminWebhookHeaders(
+          body.webhookHeaderRows,
+          stored.webhookHeaders,
+        ),
         title: body.title,
         categoryId: body.categoryId || null,
         slug: body.slug,
@@ -610,7 +629,8 @@ export class AdminController {
         '/spadmin/forms?flash=' + encodeURIComponent('فرم به‌روز شد'),
       );
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Update failed';
+      const message =
+        'ویرایش فرم ناموفق بود؛ تنظیمات و هدرهای وب‌هوک را بررسی کنید.';
       return res
         .status(400)
         .redirect(

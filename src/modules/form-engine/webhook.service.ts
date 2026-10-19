@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import axios, { AxiosError } from 'axios';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../common/prisma/prisma.service';
+import { webhookHeaders, webhookMethod } from './webhook-config';
 
 @Injectable()
 export class WebhookService {
@@ -14,6 +15,8 @@ export class WebhookService {
       title: string;
       key: string;
       webhookUrl?: string | null;
+      webhookMethod?: string;
+      webhookHeaders?: unknown;
       googleSheetUrl?: string | null;
       googleSheetMeta?: unknown;
       sendUtmToWebhook?: boolean;
@@ -47,14 +50,24 @@ export class WebhookService {
       while (attempts < maxRetries && !success) {
         attempts++;
         try {
-          const result = await this.sendWebhook(form.webhookUrl, data);
+          const result = await this.sendWebhook(
+            form.webhookUrl,
+            data,
+            form.webhookMethod,
+            form.webhookHeaders,
+          );
           await this.recordInvocation(submission.id, attempts, result);
           success = true;
           this.logger.log(
             `Webhook sent successfully for submission ${submission.id} on attempt ${attempts}`,
           );
         } catch (err: unknown) {
-          const result = this.failedWebhookResult(form.webhookUrl, data, err);
+          const result = this.failedWebhookResult(
+            form.webhookUrl,
+            data,
+            err,
+            form.webhookHeaders,
+          );
           await this.recordInvocation(submission.id, attempts, result);
           lastError = result.error;
           this.logger.error(
@@ -85,9 +98,7 @@ export class WebhookService {
           },
         })
         .catch((e) =>
-          this.logger.error(
-            `Failed to update submission webhook status: ${e.message}`,
-          ),
+          this.logger.error('Failed to update submission webhook status'),
         );
     }
 
@@ -139,7 +150,12 @@ export class WebhookService {
     const attempt = submission.webhookAttempts + 1;
 
     try {
-      const result = await this.sendWebhook(submission.form.webhookUrl, data);
+      const result = await this.sendWebhook(
+        submission.form.webhookUrl,
+        data,
+        submission.form.webhookMethod,
+        submission.form.webhookHeaders,
+      );
       await this.recordInvocation(submissionId, attempt, result);
       await this.prisma.formSubmission.update({
         where: { id: submissionId },
@@ -151,6 +167,7 @@ export class WebhookService {
         submission.form.webhookUrl,
         data,
         err,
+        submission.form.webhookHeaders,
       );
       await this.recordInvocation(submissionId, attempt, result);
       await this.prisma.formSubmission.update({
@@ -179,26 +196,54 @@ export class WebhookService {
   private async sendWebhook(
     templateUrl: string,
     data: Record<string, unknown>,
+    configuredMethod?: string,
+    configuredHeaders?: unknown,
   ) {
+    const method = webhookMethod(configuredMethod);
+    const custom = webhookHeaders(configuredHeaders ?? {});
+    const confidential = Object.keys(custom).length > 0;
+    const headers = Object.fromEntries(
+      Object.entries({
+        'Content-Type': 'application/json',
+        'User-Agent': 'SyncPage-Webhook/1.0',
+      }).map(([key, value]) => [key.toLowerCase(), value]),
+    );
+    for (const [key, value] of Object.entries(custom))
+      headers[key.toLowerCase()] = value;
     const resolvedUrl = this.resolveWebhookUrl(templateUrl, data);
     const startedAt = Date.now();
     const response = await axios({
-      method: 'POST',
+      method,
       url: resolvedUrl,
-      data,
+      ...(method === 'GET' ? {} : { data: JSON.stringify(data) }),
       timeout: 10000,
-      headers: {
-        'Content-Type': 'application/json',
-        'User-Agent': 'SyncPage-Webhook/1.0',
+      headers,
+      beforeRedirect: (options) => {
+        const destination = new URL(
+          `${options.protocol}//${options.hostname}${options.port ? ':' + options.port : ''}`,
+        );
+        if (destination.origin !== new URL(resolvedUrl).origin) {
+          for (const key of Object.keys(options.headers || {})) {
+            if (
+              Object.keys(custom).some(
+                (name) => name.toLowerCase() === key.toLowerCase(),
+              )
+            ) {
+              delete options.headers[key];
+            }
+          }
+        }
       },
     });
 
     return {
-      requestUrl: resolvedUrl,
+      requestUrl: this.safeUrl(resolvedUrl, confidential),
       success: true,
       responseStatus: response.status,
-      responseBody: this.serializeBody(response.data),
-      responseHeaders: this.safeHeaders(response.headers),
+      responseBody: confidential
+        ? '[Response omitted: custom webhook headers]'
+        : this.serializeBody(response.data),
+      responseHeaders: confidential ? null : this.safeHeaders(response.headers),
       error: null,
       durationMs: Date.now() - startedAt,
     };
@@ -208,16 +253,29 @@ export class WebhookService {
     templateUrl: string,
     data: Record<string, unknown>,
     err: unknown,
+    configuredHeaders?: unknown,
   ) {
+    const confidential =
+      !!configuredHeaders && Object.keys(configuredHeaders).length > 0;
     const axiosError = axios.isAxiosError(err) ? (err as AxiosError) : null;
     const response = axiosError?.response;
-    const message = err instanceof Error ? err.message : String(err);
+    const message = response
+      ? `Webhook request failed (HTTP ${response.status})`
+      : 'Webhook request failed';
     return {
-      requestUrl: this.resolveWebhookUrl(templateUrl, data),
+      requestUrl: this.safeUrl(
+        this.resolveWebhookUrl(templateUrl, data),
+        confidential,
+      ),
       success: false,
       responseStatus: response?.status || null,
-      responseBody: response ? this.serializeBody(response.data) : null,
-      responseHeaders: response ? this.safeHeaders(response.headers) : null,
+      responseBody: confidential
+        ? '[Response omitted: custom webhook headers]'
+        : response
+          ? this.serializeBody(response.data)
+          : null,
+      responseHeaders:
+        !confidential && response ? this.safeHeaders(response.headers) : null,
       error: message,
       durationMs: null,
     };
@@ -253,9 +311,7 @@ export class WebhookService {
         },
       })
       .catch((error) =>
-        this.logger.error(
-          `Failed to record webhook invocation: ${error.message}`,
-        ),
+        this.logger.error('Failed to record webhook invocation'),
       );
   }
 
@@ -294,13 +350,26 @@ export class WebhookService {
       }
       resolvedUrl = urlObj.toString();
     } catch {
-      this.logger.warn(
-        `Could not parse webhook URL to append UTMs: ${resolvedUrl}`,
-      );
+      this.logger.warn('Could not parse webhook URL to append UTMs');
     }
 
-    this.logger.log(`Dispatching webhook to ${resolvedUrl}`);
     return resolvedUrl;
+  }
+
+  private safeUrl(value: string, confidential: boolean) {
+    // A receiver can echo credentials anywhere; authenticated deliveries keep no URL snapshot.
+    if (confidential) return '[Webhook URL omitted: custom headers]';
+    try {
+      const url = new URL(value);
+      url.username = '';
+      url.password = '';
+      url.hash = '';
+      for (const key of [...url.searchParams.keys()])
+        url.searchParams.set(key, '[redacted]');
+      return url.toString();
+    } catch {
+      return '[Invalid webhook URL]';
+    }
   }
 
   private serializeBody(value: unknown) {

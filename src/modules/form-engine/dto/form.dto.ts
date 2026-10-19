@@ -1,5 +1,7 @@
 import {
   IsArray,
+  IsIn,
+  ValidateIf,
   IsBoolean,
   IsInt,
   IsOptional,
@@ -8,6 +10,8 @@ import {
   Min,
   MinLength,
 } from 'class-validator';
+
+import { IsWebhookHeaders, WebhookMethod } from '../webhook-config';
 
 export class CreateFormDto {
   @IsString()
@@ -32,6 +36,14 @@ export class CreateFormDto {
   @IsOptional()
   @IsString()
   webhookUrl?: string | null;
+
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsIn(['GET', 'POST', 'PUT'])
+  webhookMethod?: WebhookMethod;
+
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsWebhookHeaders()
+  webhookHeaders?: Record<string, string>;
 
   @IsOptional()
   @IsString()
@@ -101,6 +113,14 @@ export class UpdateFormDto {
   @IsOptional()
   @IsString()
   webhookUrl?: string | null;
+
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsIn(['GET', 'POST', 'PUT'])
+  webhookMethod?: WebhookMethod;
+
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsWebhookHeaders()
+  webhookHeaders?: Record<string, string>;
 
   @IsOptional()
   @IsString()

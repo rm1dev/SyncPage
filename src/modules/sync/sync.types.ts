@@ -27,6 +27,7 @@ export interface FormSyncPayload {
     slug: string;
     body: unknown;
     webhookUrl?: string | null;
+    webhookMethod?: string;
     googleSheetUrl?: string | null;
     googleSheetMeta?: unknown;
     otpEnabled?: boolean | null;

@@ -104,6 +104,7 @@ export class IntegrationProfileService {
             slug: form.slug,
             body: form.body,
             webhookUrl: form.webhookUrl,
+            webhookMethod: form.webhookMethod,
             googleSheetUrl: form.googleSheetUrl,
             googleSheetMeta: form.googleSheetMeta,
             otpEnabled: form.otpEnabled,

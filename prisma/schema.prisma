@@ -54,6 +54,8 @@ model Form {
   profile         IntegrationProfile? @relation(fields: [profileId], references: [id], onDelete: Restrict)
 
   webhookUrl      String?
+  webhookMethod   String           @default("POST")
+  webhookHeaders  Json?
   googleSheetUrl  String?
   googleSheetMeta Json?            // { "startRow": 2, "columns": { "fullName": "A", "email": "B" } }
   

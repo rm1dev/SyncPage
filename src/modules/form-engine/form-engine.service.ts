@@ -14,6 +14,8 @@ import { CategoryService } from '../categories/category.service';
 import { PaypingService } from '../payments/payping.service';
 import { ProductService } from '../payments/product.service';
 import { CreateFormDto, UpdateFormDto } from './dto/form.dto';
+import { safeForm, webhookHeaders, webhookMethod } from './webhook-config';
+import { validateSync } from 'class-validator';
 
 @Injectable()
 export class FormEngineService {
@@ -27,11 +29,13 @@ export class FormEngineService {
     private readonly products: ProductService,
   ) {}
 
-  list() {
-    return this.prisma.form.findMany({
-      orderBy: { updatedAt: 'desc' },
-      include: { category: true },
-    });
+  async list() {
+    return (
+      await this.prisma.form.findMany({
+        orderBy: { updatedAt: 'desc' },
+        include: { category: true },
+      })
+    ).map(safeForm);
   }
 
   listWithSubmissionCounts(q?: string) {
@@ -114,121 +118,181 @@ export class FormEngineService {
   }
 
   async create(dto: CreateFormDto) {
+    if (
+      validateSync(Object.assign(new CreateFormDto(), dto), {
+        validationError: { target: false, value: false },
+      }).length
+    ) {
+      throw new BadRequestException('Invalid form configuration');
+    }
     await this.categories.requireById(dto.categoryId);
-    const form = await this.prisma.form.create({
-      data: {
-        title: dto.title,
-        categoryId: dto.categoryId || null,
-        key: dto.key,
-        slug: dto.slug,
-        body: dto.body as Prisma.InputJsonValue,
-        webhookUrl: dto.webhookUrl || null,
-        googleSheetUrl: dto.googleSheetUrl || null,
-        googleSheetMeta: dto.googleSheetMeta
-          ? (dto.googleSheetMeta as Prisma.InputJsonValue)
-          : Prisma.JsonNull,
-        otpEnabled: dto.otpEnabled || false,
-        otpField: dto.otpField || 'mobile',
-        otpTemplate: dto.otpTemplate || 'verify',
-        otpLength: dto.otpLength || 5,
-        profileId: dto.profileId || null,
-        paymentEnabled: dto.paymentEnabled || false,
-      },
-      include: {
-        category: true,
-        formProducts: { include: { product: true } },
-      },
-    });
+    const method = webhookMethod(dto.webhookMethod);
+    const headers = webhookHeaders(
+      dto.webhookHeaders === undefined ? {} : dto.webhookHeaders,
+    );
+    return this.prisma
+      .$transaction(async (tx) => {
+        const form = await tx.form.create({
+          data: {
+            webhookMethod: method,
+            webhookHeaders: headers,
+            sendUtmToWebhook: dto.sendUtmToWebhook ?? true,
+            sendUtmToSheet: dto.sendUtmToSheet ?? true,
+            title: dto.title,
+            categoryId: dto.categoryId || null,
+            key: dto.key,
+            slug: dto.slug,
+            body: dto.body as Prisma.InputJsonValue,
+            webhookUrl: dto.webhookUrl || null,
+            googleSheetUrl: dto.googleSheetUrl || null,
+            googleSheetMeta: dto.googleSheetMeta
+              ? (dto.googleSheetMeta as Prisma.InputJsonValue)
+              : Prisma.JsonNull,
+            otpEnabled: dto.otpEnabled || false,
+            otpField: dto.otpField || 'mobile',
+            otpTemplate: dto.otpTemplate || 'verify',
+            otpLength: dto.otpLength || 5,
+            profileId: dto.profileId || null,
+            paymentEnabled: dto.paymentEnabled || false,
+          },
+          include: {
+            category: true,
+            formProducts: { include: { product: true } },
+          },
+        });
 
-    if (dto.productIds && dto.productIds.length > 0) {
-      await this.prisma.formProduct.createMany({
-        data: dto.productIds.map((productId) => ({
-          formId: form.id,
-          productId,
-        })),
-        skipDuplicates: true,
+        if (dto.productIds && dto.productIds.length > 0) {
+          await tx.formProduct.createMany({
+            data: dto.productIds.map((productId) => ({
+              formId: form.id,
+              productId,
+            })),
+            skipDuplicates: true,
+          });
+        }
+
+        const updatedForm = await tx.form.findUniqueOrThrow({
+          where: { id: form.id },
+          include: {
+            category: true,
+            formProducts: { include: { product: true } },
+          },
+        });
+
+        // تعریف فرم رو برای Edgeها می‌فرستیم
+        if (isMaster()) {
+          await this.enqueueFormUpsert(updatedForm, tx);
+        }
+        return updatedForm;
+      })
+      .catch(() => {
+        throw new BadRequestException('Could not save form configuration');
       });
-    }
-
-    const updatedForm = await this.getById(form.id);
-
-    // تعریف فرم رو برای Edgeها می‌فرستیم
-    if (isMaster()) {
-      await this.enqueueFormUpsert(updatedForm);
-    }
-    return updatedForm;
   }
 
   async update(id: string, dto: UpdateFormDto) {
+    if (
+      validateSync(Object.assign(new UpdateFormDto(), dto), {
+        validationError: { target: false, value: false },
+      }).length
+    ) {
+      throw new BadRequestException('Invalid form configuration');
+    }
     await this.getById(id);
     if (dto.categoryId !== undefined) {
       await this.categories.requireById(dto.categoryId);
     }
-    await this.prisma.form.update({
-      where: { id },
-      data: {
-        ...(dto.title !== undefined ? { title: dto.title } : {}),
-        ...(dto.categoryId !== undefined
-          ? { categoryId: dto.categoryId || null }
-          : {}),
-        ...(dto.slug !== undefined ? { slug: dto.slug } : {}),
-        ...(dto.body !== undefined
-          ? { body: dto.body as Prisma.InputJsonValue }
-          : {}),
-        ...(dto.webhookUrl !== undefined
-          ? { webhookUrl: dto.webhookUrl || null }
-          : {}),
-        ...(dto.googleSheetUrl !== undefined
-          ? { googleSheetUrl: dto.googleSheetUrl || null }
-          : {}),
-        ...(dto.googleSheetMeta !== undefined
-          ? {
-              googleSheetMeta: dto.googleSheetMeta
-                ? (dto.googleSheetMeta as Prisma.InputJsonValue)
-                : Prisma.JsonNull,
-            }
-          : {}),
-        ...(dto.otpEnabled !== undefined ? { otpEnabled: dto.otpEnabled } : {}),
-        ...(dto.otpField !== undefined
-          ? { otpField: dto.otpField || 'mobile' }
-          : {}),
-        ...(dto.otpTemplate !== undefined
-          ? { otpTemplate: dto.otpTemplate || 'verify' }
-          : {}),
-        ...(dto.otpLength !== undefined ? { otpLength: dto.otpLength } : {}),
-        ...(dto.sendUtmToWebhook !== undefined
-          ? { sendUtmToWebhook: dto.sendUtmToWebhook }
-          : {}),
-        ...(dto.sendUtmToSheet !== undefined
-          ? { sendUtmToSheet: dto.sendUtmToSheet }
-          : {}),
-        ...(dto.profileId !== undefined
-          ? { profileId: dto.profileId || null }
-          : {}),
-        ...(dto.paymentEnabled !== undefined
-          ? { paymentEnabled: dto.paymentEnabled }
-          : {}),
-      },
-    });
-
-    if (dto.productIds !== undefined) {
-      await this.prisma.formProduct.deleteMany({ where: { formId: id } });
-      if (dto.productIds.length > 0) {
-        await this.prisma.formProduct.createMany({
-          data: dto.productIds.map((productId) => ({
-            formId: id,
-            productId,
-          })),
-          skipDuplicates: true,
+    const method =
+      dto.webhookMethod === undefined
+        ? undefined
+        : webhookMethod(dto.webhookMethod);
+    const headers =
+      dto.webhookHeaders === undefined
+        ? undefined
+        : webhookHeaders(dto.webhookHeaders);
+    return this.prisma
+      .$transaction(async (tx) => {
+        await tx.form.update({
+          where: { id },
+          data: {
+            ...(method !== undefined ? { webhookMethod: method } : {}),
+            ...(headers !== undefined ? { webhookHeaders: headers } : {}),
+            ...(dto.title !== undefined ? { title: dto.title } : {}),
+            ...(dto.categoryId !== undefined
+              ? { categoryId: dto.categoryId || null }
+              : {}),
+            ...(dto.slug !== undefined ? { slug: dto.slug } : {}),
+            ...(dto.body !== undefined
+              ? { body: dto.body as Prisma.InputJsonValue }
+              : {}),
+            ...(dto.webhookUrl !== undefined
+              ? { webhookUrl: dto.webhookUrl || null }
+              : {}),
+            ...(dto.googleSheetUrl !== undefined
+              ? { googleSheetUrl: dto.googleSheetUrl || null }
+              : {}),
+            ...(dto.googleSheetMeta !== undefined
+              ? {
+                  googleSheetMeta: dto.googleSheetMeta
+                    ? (dto.googleSheetMeta as Prisma.InputJsonValue)
+                    : Prisma.JsonNull,
+                }
+              : {}),
+            ...(dto.otpEnabled !== undefined
+              ? { otpEnabled: dto.otpEnabled }
+              : {}),
+            ...(dto.otpField !== undefined
+              ? { otpField: dto.otpField || 'mobile' }
+              : {}),
+            ...(dto.otpTemplate !== undefined
+              ? { otpTemplate: dto.otpTemplate || 'verify' }
+              : {}),
+            ...(dto.otpLength !== undefined
+              ? { otpLength: dto.otpLength }
+              : {}),
+            ...(dto.sendUtmToWebhook !== undefined
+              ? { sendUtmToWebhook: dto.sendUtmToWebhook }
+              : {}),
+            ...(dto.sendUtmToSheet !== undefined
+              ? { sendUtmToSheet: dto.sendUtmToSheet }
+              : {}),
+            ...(dto.profileId !== undefined
+              ? { profileId: dto.profileId || null }
+              : {}),
+            ...(dto.paymentEnabled !== undefined
+              ? { paymentEnabled: dto.paymentEnabled }
+              : {}),
+          },
         });
-      }
-    }
 
-    const updatedForm = await this.getById(id);
-    if (isMaster()) {
-      await this.enqueueFormUpsert(updatedForm);
-    }
-    return updatedForm;
+        if (dto.productIds !== undefined) {
+          await tx.formProduct.deleteMany({ where: { formId: id } });
+          if (dto.productIds.length > 0) {
+            await tx.formProduct.createMany({
+              data: dto.productIds.map((productId) => ({
+                formId: id,
+                productId,
+              })),
+              skipDuplicates: true,
+            });
+          }
+        }
+
+        const updatedForm = await tx.form.findUniqueOrThrow({
+          where: { id },
+          include: {
+            category: true,
+            formProducts: { include: { product: true } },
+          },
+        });
+        if (isMaster()) {
+          await this.enqueueFormUpsert(updatedForm, tx);
+        }
+        return updatedForm;
+      })
+      .catch(() => {
+        throw new BadRequestException('Could not save form configuration');
+      });
   }
 
   async remove(id: string) {
@@ -802,7 +866,7 @@ export class FormEngineService {
         createdAt: submission.createdAt,
       });
     } catch (err) {
-      console.error('Error dispatching webhook in background:', err);
+      console.error('Error dispatching webhook in background');
     }
   }
 
@@ -971,27 +1035,31 @@ export class FormEngineService {
     };
   }
 
-  private async enqueueFormUpsert(form: {
-    id: string;
-    title: string;
-    category?: { name: string } | null;
-    key: string;
-    slug: string;
-    body: unknown;
-    webhookUrl?: string | null;
-    googleSheetUrl?: string | null;
-    googleSheetMeta?: unknown;
-    otpEnabled?: boolean;
-    otpField?: string | null;
-    otpTemplate?: string | null;
-    otpLength?: number;
-    sendUtmToWebhook?: boolean;
-    sendUtmToSheet?: boolean;
-    paymentEnabled?: boolean;
-    formProducts?: Array<{ productId: string }>;
-    updatedAt: Date;
-  }) {
-    await this.outbox.enqueueFormSync({
+  private async enqueueFormUpsert(
+    form: {
+      id: string;
+      title: string;
+      category?: { name: string } | null;
+      key: string;
+      slug: string;
+      body: unknown;
+      webhookUrl?: string | null;
+      webhookMethod?: string;
+      googleSheetUrl?: string | null;
+      googleSheetMeta?: unknown;
+      otpEnabled?: boolean;
+      otpField?: string | null;
+      otpTemplate?: string | null;
+      otpLength?: number;
+      sendUtmToWebhook?: boolean;
+      sendUtmToSheet?: boolean;
+      paymentEnabled?: boolean;
+      formProducts?: Array<{ productId: string }>;
+      updatedAt: Date;
+    },
+    tx: Prisma.TransactionClient,
+  ) {
+    const payload = {
       idempotencyKey: `form:upsert:${form.key}:${form.updatedAt.getTime()}`,
       action: 'upsert',
       key: form.key,
@@ -1003,6 +1071,7 @@ export class FormEngineService {
         slug: form.slug,
         body: form.body,
         webhookUrl: form.webhookUrl,
+        webhookMethod: form.webhookMethod || 'POST',
         googleSheetUrl: form.googleSheetUrl,
         googleSheetMeta: form.googleSheetMeta,
         otpEnabled: form.otpEnabled,
@@ -1013,6 +1082,13 @@ export class FormEngineService {
         sendUtmToSheet: form.sendUtmToSheet,
         paymentEnabled: form.paymentEnabled,
         productIds: form.formProducts?.map((fp) => fp.productId) || [],
+      },
+    };
+    await tx.outboxEvent.create({
+      data: {
+        eventType: 'form.sync',
+        idempotencyKey: payload.idempotencyKey,
+        payload: payload as unknown as Prisma.InputJsonValue,
       },
     });
   }

@@ -663,6 +663,40 @@ function updateFieldCountBadge() {
 // =====================================================================
 //  Profile Change Handler
 // =====================================================================
+function syncWebhookHeaders() {
+  const input = document.getElementById('webhookHeaderRows');
+  if (!input) return;
+  input.value = JSON.stringify(
+    Array.from(document.querySelectorAll('.webhook-header-row')).map((row) => ({
+      name: row.querySelector('.webhook-header-name').value,
+      value: row.querySelector('.webhook-header-value').value,
+    })),
+  );
+}
+
+function removeWebhookHeader(button) {
+  button.closest('.webhook-header-row').remove();
+  syncWebhookHeaders();
+}
+
+function addWebhookHeader() {
+  const list = document.getElementById('webhook-header-list');
+  if (!list || list.children.length >= 32) return;
+  const row = document.createElement('div');
+  row.className = 'grid-2 webhook-header-row';
+  row.style.marginTop = '.5rem';
+  row.innerHTML =
+    '<input class="form-control webhook-header-name" dir="ltr" aria-label="نام هدر" maxlength="128" placeholder="Authorization" /><div style="display:flex; gap:.5rem; min-width:0;"><input type="password" class="form-control webhook-header-value" dir="ltr" aria-label="مقدار هدر" autocomplete="new-password" maxlength="4096" /><button type="button" class="btn btn-secondary" onclick="removeWebhookHeader(this)">حذف</button></div>';
+  list.appendChild(row);
+  syncWebhookHeaders();
+}
+
+document.addEventListener('input', (event) => {
+  if (event.target.closest('#webhook-header-editor')) syncWebhookHeaders();
+});
+document.addEventListener('submit', syncWebhookHeaders, true);
+document.addEventListener('DOMContentLoaded', syncWebhookHeaders);
+
 function handleProfileChange(select) {
   const integrationFields = document.getElementById('integration-fields');
   if (select.value) {
