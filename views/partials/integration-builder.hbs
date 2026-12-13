@@ -1,0 +1,276 @@
+{{!-- Shared Guided Integration Builder (used in Form Editor Manual Mode & Profile Editor) --}}
+<div class="integration-builder-stack" data-is-form-editor="{{#if isFormEditor}}1{{else}}0{{/if}}">
+
+  {{!-- ═══════════ CHANNEL 1: Webhook / CRM ═══════════ --}}
+  <section class="channel-card" id="channel-card-webhook">
+    <div class="channel-card-header">
+      <div class="channel-card-title-wrap">
+        <div class="channel-icon channel-icon-webhook">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+        </div>
+        <div>
+          <h3 class="channel-title">ارسال خودکار به وب‌سرویس یا CRM (وب‌هوک)</h3>
+          <p class="channel-subtitle">پس از ثبت فرم (یا تأیید تسویه پرداخت آنلاین)، اطلاعات به آدرس زیر ارسال می‌شود.</p>
+        </div>
+      </div>
+
+      <div class="channel-card-actions">
+        <button type="button" class="btn btn-subtle btn-sm" id="btn-open-curl-modal" title="کپی کردن دستور cURL از مستندات یا Postman">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+          <span>وارد کردن از دستور cURL</span>
+        </button>
+        <label class="ui-switch" title="فعال یا غیرفعال کردن وب‌هوک">
+          <input type="checkbox" id="toggle-webhook-channel" />
+          <span class="ui-switch-slider"></span>
+        </label>
+      </div>
+    </div>
+
+    <div class="channel-card-body" id="webhook-channel-body">
+      {{!-- Step 1: Method & URL --}}
+      <div class="builder-step-block">
+        <div class="builder-step-label">
+          <span class="step-badge">۱</span>
+          <span>آدرس مقصد و روش ارسال (Method &amp; URL)</span>
+        </div>
+
+        <div class="method-url-row">
+          <input type="hidden" id="webhookMethod" name="webhookMethod" value="{{#if webhookMethod}}{{webhookMethod}}{{else}}POST{{/if}}" />
+          <div class="method-segmented" role="group" aria-label="متد درخواست">
+            <button type="button" class="method-btn" data-method="POST">POST</button>
+            <button type="button" class="method-btn" data-method="PUT">PUT</button>
+            <button type="button" class="method-btn" data-method="GET">GET</button>
+          </div>
+
+          <input class="form-control webhook-target-input" id="webhookUrl" name="webhookUrl" dir="ltr" placeholder="https://api.example.com/orders?invoice=$invoice_id$" value="{{webhookUrl}}" />
+        </div>
+        <small class="field-help-text" id="webhook-method-hint">
+          در روش <strong>POST</strong> و <strong>PUT</strong> اطلاعات در بدنهٔ درخواست (JSON) ارسال می‌شوند. روی هر متغیر پایین کلیک کنید تا به آدرس یا بدنه اضافه شود.
+        </small>
+      </div>
+
+      {{!-- Step 2: Body Template (only for POST / PUT) --}}
+      <div class="builder-step-block" id="webhook-body-template-group">
+        <div class="builder-step-header-row">
+          <div class="builder-step-label" style="margin-bottom: 0;">
+            <span class="step-badge">۲</span>
+            <span>ساختار اطلاعات ارسالی (Body)</span>
+          </div>
+          <div class="unit-pill-toggle" id="crm-discount-unit-wrap" style="display: none;">
+            <span>واحد تخفیف در قالب CRM:</span>
+            <button type="button" class="unit-pill-btn active" data-crm-unit="rial">ریال (×۱۰)</button>
+            <button type="button" class="unit-pill-btn" data-crm-unit="toman">تومان</button>
+          </div>
+        </div>
+
+        <div class="body-mode-grid" id="body-mode-grid">
+          <button type="button" class="body-mode-card" data-body-mode="standard">
+            <div class="body-mode-title">
+              <strong>خودکار (استاندارد SyncPage)</strong>
+              <span class="mode-tag">پیشنهادی برای شروع</span>
+            </div>
+            <p>تمام فیلدهای فرم و جزئیات پرداخت به‌صورت خودکار در JSON استاندارد ارسال می‌شوند؛ بدون نیاز به نوشتن کد.</p>
+          </button>
+
+          <button type="button" class="body-mode-card" data-body-mode="crm">
+            <div class="body-mode-title">
+              <strong>قالب آماده سفارش CRM</strong>
+              <span class="mode-tag mode-tag-accent">فروشگاهی</span>
+            </div>
+            <p>ساختار آماده شامل <code>products</code> (SKU و تعداد)، <code>discount_details</code>، آدرس، شهر و <code>invoice_id</code>.</p>
+          </button>
+
+          <button type="button" class="body-mode-card" data-body-mode="custom">
+            <div class="body-mode-title">
+              <strong>سفارشی (JSON دلخواه)</strong>
+              <span class="mode-tag">پیشرفته</span>
+            </div>
+            <p>ساختار JSON دقیق مورد نیاز سرور یا CRM خود را بنویسید یا از دستور cURL بسازید.</p>
+          </button>
+        </div>
+
+        {{!-- Summary box for CRM preset before switching to raw edit --}}
+        <div id="crm-mode-summary" class="preset-summary-box" style="display: none;">
+          <div>
+            <strong>قالب سفارش CRM فعال است</strong>
+            <p>فیلدهای مشتری، کد محصول (SKU)، تعداد، تخفیف سبد و شماره فاکتور به‌صورت خودکار جایگذاری می‌شوند.</p>
+          </div>
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-edit-crm-json">ویرایش جزئیات کد JSON</button>
+        </div>
+
+        {{!-- Custom / Editable JSON Body --}}
+        <div id="webhook-body-editor-wrap">
+          <div class="editor-toolbar-row">
+            <span class="editor-toolbar-hint">برای درج متغیر در محل مکان‌نما، روی چیپ‌های زیر کلیک کنید:</span>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-format-webhook-body">مرتب‌سازی و بررسی JSON</button>
+          </div>
+          <textarea class="form-control webhook-target-input" id="webhookBodyTemplate" name="webhookBodyTemplate" rows="11" dir="ltr" style="font-family: monospace;" placeholder='اگر خالی بماند، ساختار JSON استاندارد SyncPage ارسال می‌شود.'>{{webhookBodyTemplate}}</textarea>
+        </div>
+
+        {{!-- Interactive Variable Chips Palette --}}
+        <div class="var-palette" id="var-palette">
+          <div class="var-palette-top">
+            <div class="var-tabs" role="tablist">
+              <button type="button" class="var-tab-btn active" data-var-cat="form">فیلدهای فرم</button>
+              <button type="button" class="var-tab-btn" data-var-cat="payment">سفارش و پرداخت</button>
+              <button type="button" class="var-tab-btn" data-var-cat="system">اطلاعات سیستمی</button>
+            </div>
+            <div class="var-palette-controls">
+              <span class="var-target-badge" id="var-target-badge">مقصد درج: بدنه JSON</span>
+              <div class="unit-pill-toggle" id="var-rial-toggle" title="واحد مبالغ هنگام درج متغیر">
+                <span>مبالغ:</span>
+                <button type="button" class="unit-pill-btn active" data-var-unit="toman">تومان</button>
+                <button type="button" class="unit-pill-btn" data-var-unit="rial">ریال (×۱۰)</button>
+              </div>
+            </div>
+          </div>
+          <div class="var-chips-grid" id="var-chips-grid"></div>
+        </div>
+
+        {{!-- Validation & Auto-fix Banner --}}
+        <div id="webhook-template-validation-box" class="validation-banner" style="display: none;">
+          <div class="validation-banner-content">
+            <div id="webhook-template-validation-msg"></div>
+          </div>
+          {{#if isFormEditor}}
+            <button type="button" class="btn btn-primary btn-sm" id="btn-autoadd-missing-manual" style="display: none;">
+              + افزودن خودکار فیلدهای ناقص به فرم
+            </button>
+          {{/if}}
+        </div>
+
+        {{!-- Live Sample Output Preview --}}
+        <details class="live-preview-panel" id="webhook-live-preview-details">
+          <summary>
+            <span>پیش‌نمایش زنده خروجی واقعی (نمونه ریکوئست ارسالی به سرور)</span>
+            <span class="preview-summary-hint">بروزرسانی خودکار با مقادیر نمونه</span>
+          </summary>
+          <div class="live-preview-body">
+            <div class="live-preview-meta" id="live-preview-url" dir="ltr"></div>
+            <pre class="live-preview-code" id="live-preview-json" dir="ltr"></pre>
+          </div>
+        </details>
+      </div>
+
+      {{!-- Step 3: Collapsible Custom Headers --}}
+      <details class="headers-accordion" id="webhook-headers-accordion" {{#if webhookHeaderNames.length}}open{{/if}}>
+        <summary>
+          <div class="headers-accordion-title">
+            <span class="step-badge step-badge-muted">۳</span>
+            <span>هدرهای امنیتی و احراز هویت (اختیاری)</span>
+            <span class="status-pill" id="headers-count-pill">{{webhookHeaderNames.length}} هدر</span>
+          </div>
+          <span class="accordion-chevron">▾</span>
+        </summary>
+
+        <div class="headers-accordion-body" id="webhook-header-editor">
+          <small class="field-help-text" style="margin-bottom: 0.75rem;">
+            مقادیر ذخیره‌شدهٔ قبلی برای امنیت نمایش داده نمی‌شوند؛ در صورت خالی گذاشتن مقدار جدید، همان مقدار قبلی حفظ می‌شود. متغیرها در مقدار هدر هم قابل استفاده‌اند.
+          </small>
+          <input type="hidden" name="webhookHeaderRows" id="webhookHeaderRows" value="[]" />
+
+          <div class="header-preset-bar">
+            <button type="button" class="btn btn-subtle btn-sm" data-preset-header="X-User-Token">+ افزودن X-User-Token</button>
+            <button type="button" class="btn btn-subtle btn-sm" data-preset-header="Authorization" data-preset-prefix="Bearer ">+ افزودن Authorization (Bearer)</button>
+            <button type="button" class="btn btn-secondary btn-sm" onclick="addWebhookHeader()">+ هدر دلخواه</button>
+          </div>
+
+          <div id="webhook-header-list">
+            {{#each webhookHeaderNames}}
+              <div class="grid-2 webhook-header-row" style="margin-top: .5rem;">
+                <input class="form-control webhook-header-name" dir="ltr" aria-label="نام هدر" value="{{this}}" maxlength="128" />
+                <div style="display:flex; gap:.5rem; min-width:0; align-items: center;">
+                  <input type="password" class="form-control webhook-header-value webhook-target-input" dir="ltr" aria-label="مقدار هدر" autocomplete="new-password" maxlength="4096" placeholder="خالی: حفظ مقدار قبلی" />
+                  <button type="button" class="btn btn-secondary btn-sm btn-toggle-secret" title="نمایش/مخفی کردن مقدار جدید">👁</button>
+                  <button type="button" class="btn btn-secondary btn-sm" onclick="removeWebhookHeader(this)">حذف</button>
+                </div>
+              </div>
+            {{/each}}
+          </div>
+        </div>
+      </details>
+    </div>
+  </section>
+
+  {{!-- ═══════════ CHANNEL 2: Google Sheets ═══════════ --}}
+  <section class="channel-card" id="channel-card-sheet">
+    <div class="channel-card-header">
+      <div class="channel-card-title-wrap">
+        <div class="channel-icon channel-icon-sheet">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 21V9"/></svg>
+        </div>
+        <div>
+          <h3 class="channel-title">ارسال خودکار به گوگل شیت (Google Sheets)</h3>
+          <p class="channel-subtitle">ثبت هر سرنخ یا سفارش در یک سطر جدید جدول گوگل بدون نیاز به کدنویسی.</p>
+        </div>
+      </div>
+      <div class="channel-card-actions">
+        <label class="ui-switch" title="فعال یا غیرفعال کردن گوگل شیت">
+          <input type="checkbox" id="toggle-sheet-channel" />
+          <span class="ui-switch-slider"></span>
+        </label>
+      </div>
+    </div>
+
+    <div class="channel-card-body" id="sheet-channel-body">
+      <div class="grid-2">
+        <div class="form-group text-left">
+          <label class="form-label" for="googleSheetUrl">آدرس وب‌اپ گوگل شیت (Apps Script URL)</label>
+          <input class="form-control" id="googleSheetUrl" name="googleSheetUrl" dir="ltr" placeholder="https://script.google.com/macros/s/.../exec" value="{{googleSheetUrl}}" />
+        </div>
+        <div class="form-group text-left">
+          <label class="form-label" for="startRow">شروع ثبت از سطر شماره</label>
+          <input type="number" class="form-control" id="startRow" name="startRow" min="1" placeholder="2" value="{{startRow}}" />
+        </div>
+      </div>
+
+      {{!-- Visual Column Mapper --}}
+      <div class="sheet-mapper-wrap">
+        <div class="sheet-mapper-toolbar">
+          <div>
+            <strong>چیدمان ستون‌های جدول</strong>
+            <small style="color: var(--text-muted); display: block;">مشخص کنید هر فیلد فرم در کدام ستون اکسل/شیت قرار بگیرد.</small>
+          </div>
+          <div style="display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center;">
+            {{#if isFormEditor}}
+              <button type="button" class="btn btn-subtle btn-sm" id="btn-autofill-sheet-cols">⚡ چیدمان خودکار همه فیلدهای فرم</button>
+            {{/if}}
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-add-sheet-col">+ افزودن ستون</button>
+            <label class="toggle-label" style="font-size: 0.8rem; color: var(--text-muted); cursor: pointer; display: inline-flex; align-items: center; gap: 0.35rem;">
+              <input type="checkbox" id="sheet-raw-json-toggle" />
+              <span>JSON خام</span>
+            </label>
+          </div>
+        </div>
+
+        <datalist id="sheet-field-suggestions"></datalist>
+        <div class="sheet-mapper-list" id="sheet-mapper-rows"></div>
+
+        <div id="sheet-raw-json-wrap" style="display: none; margin-top: 0.75rem;" dir="ltr">
+          <textarea class="form-control" id="columnMapping" name="columnMapping" rows="4" dir="ltr" style="font-family: monospace;" placeholder='{"fullName": "A", "mobile": "B"}'>{{columnMappingJson}}</textarea>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  {{!-- cURL Import Dialog (NO nested <form> tag!) --}}
+  <dialog id="curl-import-dialog" class="category-dialog curl-dialog">
+    <div style="padding: 1.5rem;">
+      <div class="section-header" style="margin-bottom: 0.75rem;">
+        <span>وارد کردن تنظیمات وب‌هوک از دستور cURL</span>
+        <button type="button" class="btn btn-subtle btn-sm" id="btn-close-curl-modal">بستن</button>
+      </div>
+      <p style="font-size: 0.85rem; color: var(--text-muted); margin-bottom: 1rem;">
+        دستور <code>curl</code> دریافت‌شده از برنامه‌نویس یا Postman را اینجا قرار دهید تا آدرس، متد، هدرها و بدنهٔ JSON به‌صورت خودکار پر شوند.
+      </p>
+      <div class="form-group">
+        <textarea class="form-control" id="curl-import-input" rows="9" dir="ltr" style="font-family: monospace; font-size: 0.82rem;" placeholder="curl -X POST 'https://api.example.com/orders' \&#10;  -H 'Content-Type: application/json' \&#10;  -H 'Authorization: Bearer ...' \&#10;  -d '{&quot;mobile&quot;:&quot;$mobile$&quot;}'"></textarea>
+      </div>
+      <div id="curl-import-error" style="display: none; color: var(--color-danger); font-size: 0.84rem; margin-bottom: 0.75rem;"></div>
+      <div style="display: flex; justify-content: flex-end; gap: 0.5rem;">
+        <button type="button" class="btn btn-secondary" id="btn-cancel-curl-modal">انصراف</button>
+        <button type="button" class="btn btn-primary" id="btn-apply-curl">تحلیل و اعمال روی فرم</button>
+      </div>
+    </div>
+  </dialog>
+</div>

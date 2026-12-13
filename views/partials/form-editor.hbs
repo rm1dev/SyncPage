@@ -127,90 +127,148 @@
   {{!-- ═══════════ TAB 3: Integrations ═══════════ --}}
   <div class="form-tab-panel" id="tab-integrations">
     <div class="content-wrapper">
-      <div class="section-header"><span>اتصال به وب‌هوک و گوگل شیت</span></div>
-
-      <div class="form-group text-left" style="margin-bottom: 1.5rem; background: rgba(0,0,0,0.03); padding: 1rem; border-radius: 8px;">
-        <label class="form-label" for="profileId">استفاده از پروفایل اتصال از پیش تعریف شده</label>
-        <select class="form-control" id="profileId" name="profileId" style="max-width: 400px;" onchange="handleProfileChange(this)">
-          <option value="">بدون پروفایل (تنظیمات دستی)</option>
-          {{#each profiles}}
-            <option value="{{id}}"
-              data-webhook="{{webhookUrl}}"
-              data-sheet="{{googleSheetUrl}}"
-              data-meta="{{#if googleSheetMeta}}{{json googleSheetMeta}}{{/if}}"
-              {{#if (eq id ../form.profileId)}}selected{{/if}}
-            >{{name}}</option>
-          {{/each}}
-        </select>
-        <small style="color: var(--text-muted); display: block; margin-top: 0.5rem;">
-          انتخاب پروفایل، مقادیر زیر را به صورت خودکار پر می‌کند.
-          <a href="/spadmin/profiles" style="color: var(--accent-primary);">مدیریت پروفایل‌ها</a>
-        </small>
-      </div>
-
-      <div class="form-group text-left">
-        <label class="form-label" for="webhookMethod">متد درخواست وب‌هوک</label>
-        <select class="form-control" id="webhookMethod" name="webhookMethod" dir="ltr">
-          <option value="GET" {{#if (eq form.webhookMethod 'GET')}}selected{{/if}}>GET</option>
-          <option value="POST" {{#if (eq form.webhookMethod 'POST')}}selected{{/if}}>POST</option>
-          <option value="PUT" {{#if (eq form.webhookMethod 'PUT')}}selected{{/if}}>PUT</option>
-        </select>
-        <small>در GET فقط پارامترهای آدرس و UTM ارسال می‌شوند و بدنه‌ای ارسال نمی‌شود. در POST و PUT اطلاعات با قالب JSON ارسال می‌شوند؛ تغییر Content-Type قالب بدنه را تغییر نمی‌دهد.</small>
-      </div>
-      <div class="form-group text-left" id="webhook-header-editor">
-        <label class="form-label">هدرهای سفارشی وب‌هوک</label>
-        <small>مقادیر ذخیره‌شده نمایش داده نمی‌شوند؛ برای حفظ مقدار قبلی، مقدار را خالی بگذارید. برای حذف هدر از دکمه حذف استفاده کنید. با هدر سفارشی، جزئیات پاسخ در گزارش ثبت نمی‌شود.</small>
-        <input type="hidden" name="webhookHeaderRows" id="webhookHeaderRows" value="[]" />
-        <div id="webhook-header-list">
-          {{#each form.webhookHeaderNames}}
-            <div class="grid-2 webhook-header-row" style="margin-top: .5rem;">
-              <input class="form-control webhook-header-name" dir="ltr" aria-label="نام هدر" value="{{this}}" maxlength="128" />
-              <div style="display:flex; gap:.5rem; min-width:0;">
-                <input type="password" class="form-control webhook-header-value" dir="ltr" aria-label="مقدار هدر" autocomplete="new-password" maxlength="4096" placeholder="خالی: حفظ مقدار قبلی" />
-                <button type="button" class="btn btn-secondary" onclick="removeWebhookHeader(this)">حذف</button>
-              </div>
-            </div>
-          {{/each}}
-        </div>
-        <button type="button" class="btn btn-secondary" onclick="addWebhookHeader()">افزودن هدر</button>
-      </div>
-
-      <div id="integration-fields">
-        <div class="form-group text-left">
-          <label class="form-label" for="webhookUrl">آدرس وب‌هوک (Webhook URL)</label>
-          <input class="form-control" id="webhookUrl" name="webhookUrl" dir="ltr" placeholder="http://example.com/hook?email=$email$&body=$text$" value="{{form.webhookUrl}}" />
-          <small style="color: var(--text-muted);">
-            جایگذاری داینامیک با <code>$نام‌فیلد$</code> (مثلا <code>$mobile$</code>).
+      <div class="section-header">
+        <div>
+          <span>اتصالات و ارسال خودکار اطلاعات</span>
+          <small style="display: block; font-size: 0.82rem; font-weight: 400; color: var(--text-muted); margin-top: 0.2rem;">
+            مشخص کنید اطلاعات ثبت‌شدهٔ مشتریان بعد از ثبت فرم (یا پرداخت موفق) چگونه به CRM یا گوگل شیت ارسال شود.
           </small>
         </div>
+      </div>
 
-        <div class="grid-2">
-          <div class="form-group text-left" style="display: flex; align-items: center; gap: 0.5rem; flex-direction: row-reverse; justify-content: flex-end;">
-            <label class="form-label" for="sendUtmToWebhook" style="margin: 0; cursor: pointer;">ارسال پارامترهای UTM به Webhook</label>
-            <input type="checkbox" id="sendUtmToWebhook" name="sendUtmToWebhook" {{#if (eq form.sendUtmToWebhook false)}} {{else}}checked{{/if}} style="width: 18px; height: 18px; cursor: pointer; accent-color: var(--accent-primary);" />
-          </div>
+      <input type="hidden" id="profileId" name="profileId" value="{{form.profileId}}" />
 
-          <div class="form-group text-left" style="display: flex; align-items: center; gap: 0.5rem; flex-direction: row-reverse; justify-content: flex-end;">
-            <label class="form-label" for="sendUtmToSheet" style="margin: 0; cursor: pointer;">ارسال پارامترهای UTM به Google Sheet</label>
-            <input type="checkbox" id="sendUtmToSheet" name="sendUtmToSheet" {{#if (eq form.sendUtmToSheet false)}} {{else}}checked{{/if}} style="width: 18px; height: 18px; cursor: pointer; accent-color: var(--accent-primary);" />
+      {{!-- 2-Card Mode Switcher --}}
+      <div class="integ-mode-grid" id="integ-mode-grid">
+        <button type="button" class="integ-mode-card" data-integ-mode="profile">
+          <div class="integ-mode-icon">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
           </div>
+          <div class="integ-mode-text">
+            <div class="integ-mode-title">
+              <strong>استفاده از قالب آماده</strong>
+              <span class="mode-tag">پیشنهادی برای کارشناسان</span>
+            </div>
+            <p>انتخاب از میان قالب‌های آمادهٔ وب‌هوک و گوگل شیت (ساخته‌شده توسط تیم فنی) بدون نیاز به تنظیمات پیچیده.</p>
+          </div>
+        </button>
+
+        <button type="button" class="integ-mode-card" data-integ-mode="manual">
+          <div class="integ-mode-icon">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+          </div>
+          <div class="integ-mode-text">
+            <div class="integ-mode-title">
+              <strong>تنظیم دستی و اختصاصی</strong>
+              <span class="mode-tag">سفارشی</span>
+            </div>
+            <p>تعریف آدرس وب‌هوک، ساختار JSON دلخواه، هدرها، وارد کردن از cURL یا اتصال مستقیم گوگل شیت برای همین فرم.</p>
+          </div>
+        </button>
+      </div>
+
+      {{!-- MODE A: Reusable Profile Picker + Smart Readiness Card --}}
+      <div id="integ-mode-profile-panel" style="display: none;">
+        <div class="profile-picker-header">
+          <strong>۱. قالب اتصال را انتخاب کنید:</strong>
+          <a href="/spadmin/profiles/new" target="_blank" class="btn btn-subtle btn-sm">+ ساخت قالب جدید</a>
         </div>
 
-        <div class="grid-2">
-          <div class="form-group text-left">
-            <label class="form-label" for="googleSheetUrl">آدرس گوگل شیت (Google Apps Script Webhook URL)</label>
-            <input class="form-control" id="googleSheetUrl" name="googleSheetUrl" dir="ltr" placeholder="https://script.google.com/macros/s/.../exec" value="{{form.googleSheetUrl}}" />
+        {{#if profiles.length}}
+          <div class="profile-picker-grid" id="profile-picker-grid">
+            {{#each profiles}}
+              <button type="button"
+                class="profile-card {{#if (eq id ../form.profileId)}}selected{{/if}}"
+                data-profile-id="{{id}}"
+                data-profile="{{json this}}">
+                <div class="profile-card-top">
+                  <strong>{{name}}</strong>
+                  <span class="profile-check-badge">✓ انتخاب‌شده</span>
+                </div>
+                <div class="profile-card-badges">
+                  {{#if hasWebhook}}
+                    <span class="mini-badge mini-badge-cyan">{{webhookMethod}}</span>
+                    {{#if hasBodyTemplate}}
+                      <span class="mini-badge">قالب JSON سفارشی</span>
+                    {{else}}
+                      <span class="mini-badge">وب‌هوک استاندارد</span>
+                    {{/if}}
+                  {{/if}}
+                  {{#if hasSheet}}
+                    <span class="mini-badge mini-badge-green">گوگل شیت</span>
+                  {{/if}}
+                  {{#if usesPaymentVars}}
+                    <span class="mini-badge mini-badge-amber">نیازمند پرداخت</span>
+                  {{/if}}
+                </div>
+                {{#if webhookUrl}}
+                  <div class="profile-card-url" dir="ltr">{{webhookUrl}}</div>
+                {{/if}}
+              </button>
+            {{/each}}
           </div>
-          <div class="form-group text-left">
-            <label class="form-label" for="startRow">شروع نوشتن از سطر شماره (Start Row)</label>
-            <input type="number" class="form-control" id="startRow" name="startRow" min="1" placeholder="2" value="{{startRow}}" />
+        {{else}}
+          <div class="empty-profiles-box">
+            <p>هنوز هیچ قالب آماده‌ای تعریف نشده است.</p>
+            <div style="display: flex; gap: 0.75rem; justify-content: center; flex-wrap: wrap;">
+              <a href="/spadmin/profiles/new" class="btn btn-primary btn-sm">ساخت اولین قالب اتصال</a>
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-switch-to-manual-empty">تنظیم دستی روی همین فرم</button>
+            </div>
           </div>
-        </div>
+        {{/if}}
 
-        <div class="form-group text-left" dir="ltr">
-          <label class="form-label" for="columnMapping">نگاشت فیلدها به ستون‌ها (JSON)</label>
-          <textarea class="form-control" id="columnMapping" name="columnMapping" rows="3" dir="ltr" style="font-family: monospace;" placeholder='{"fullName": "A", "email": "B"}'>{{columnMappingJson}}</textarea>
-          <small style="color: var(--text-muted); direction: rtl; display: block;">مشخص کنید هر فیلد فرم در کدام ستون (A, B, C, ...) گوگل شیت درج شود.</small>
+        {{!-- Smart Readiness Checklist --}}
+        <div class="readiness-card" id="profile-readiness-card" style="display: none;">
+          <div class="readiness-card-header">
+            <div>
+              <strong id="readiness-profile-title">بررسی آمادگی فرم برای قالب انتخابی</strong>
+              <p id="readiness-profile-subtitle" style="font-size: 0.84rem; color: var(--text-muted); margin-top: 0.2rem;"></p>
+            </div>
+            <div style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
+              <button type="button" class="btn btn-primary btn-sm" id="btn-autoadd-missing-profile" style="display: none;">
+                + افزودن خودکار فیلدهای ناقص به فرم
+              </button>
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-detach-profile">
+                کپی و ویرایش اختصاصی
+              </button>
+            </div>
+          </div>
+
+          <div class="readiness-status-summary" id="readiness-status-summary"></div>
+          <div class="readiness-list" id="readiness-list"></div>
+        </div>
+      </div>
+
+      {{!-- MODE B: Manual Guided Builder --}}
+      <div id="integ-mode-manual-panel" style="display: none;">
+        {{> integration-builder isFormEditor=true webhookUrl=form.webhookUrl webhookMethod=form.webhookMethod webhookBodyTemplate=form.webhookBodyTemplate webhookHeaderNames=form.webhookHeaderNames googleSheetUrl=form.googleSheetUrl startRow=startRow columnMappingJson=columnMappingJson}}
+      </div>
+
+      {{!-- UTM Forwarding Card (Always visible for both modes) --}}
+      <div class="utm-settings-card">
+        <div class="utm-settings-title">ارسال پارامترهای کمپین (UTM)</div>
+        <div class="grid-2">
+          <label class="utm-switch-row" for="sendUtmToWebhook">
+            <div>
+              <strong>ارسال پارامترهای UTM به وب‌هوک</strong>
+              <small>مقادیر <code>utm_source</code>، <code>utm_campaign</code> و ... همراه سفارش ارسال شوند.</small>
+            </div>
+            <span class="ui-switch">
+              <input type="checkbox" id="sendUtmToWebhook" name="sendUtmToWebhook" {{#if (eq form.sendUtmToWebhook false)}} {{else}}checked{{/if}} />
+              <span class="ui-switch-slider"></span>
+            </span>
+          </label>
+
+          <label class="utm-switch-row" for="sendUtmToSheet">
+            <div>
+              <strong>ارسال پارامترهای UTM به گوگل شیت</strong>
+              <small>پارامترهای کمپین تبلیغاتی به ستون‌های گوگل شیت فرستاده شوند.</small>
+            </div>
+            <span class="ui-switch">
+              <input type="checkbox" id="sendUtmToSheet" name="sendUtmToSheet" {{#if (eq form.sendUtmToSheet false)}} {{else}}checked{{/if}} />
+              <span class="ui-switch-slider"></span>
+            </span>
+          </label>
         </div>
       </div>
     </div>
@@ -271,20 +329,35 @@
 
       <div id="payment-settings" style="display: {{#if form.paymentEnabled}}block{{else}}none{{/if}}; border-right: 2px solid var(--accent-primary); padding-right: 1rem; margin-bottom: 1rem;">
         <div class="form-group text-left">
-          <label class="form-label">محصولات متصل به این فرم:</label>
-          <small style="color: var(--text-muted); display: block; margin-bottom: 0.75rem;">
-            محصولاتی که کاربر می‌تواند در این فرم پرداخت کند را انتخاب نمایید. مبلغ نهایی تراکنش به صورت امن و غیرقابل دستکاری از روی این محصولات تعیین می‌شود.
+          <div style="display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
+            <label class="form-label" style="margin: 0;">محصول متصل به این فرم (هر فرم حداکثر یک محصول):</label>
+            {{#if products.length}}
+              <button type="button" class="btn btn-subtle btn-sm" id="btn-clear-product">پاک کردن انتخاب</button>
+            {{/if}}
+          </div>
+          <small style="color: var(--text-muted); display: block; margin: 0.35rem 0 0.75rem;">
+            کاربر می‌تواند این محصول را در فرم به تعداد دلخواه (<code>quantity</code>) سفارش دهد. مبلغ نهایی از روی قیمت محصول × تعداد محاسبه می‌شود.
           </small>
 
           {{#if products.length}}
             <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 0.75rem; margin-top: 0.5rem;">
               {{#each products}}
                 <label style="display: flex; align-items: center; gap: 0.75rem; padding: 0.75rem 1rem; border: 1px solid var(--border-color); border-radius: 8px; background: rgba(255,255,255,0.03); cursor: pointer;">
-                  <input type="checkbox" name="productIds" value="{{id}}" class="product-item-checkbox" {{#if isAttached}}checked{{/if}} style="width: 18px; height: 18px; accent-color: var(--accent-primary);" />
+                  <input type="radio" name="productIds" value="{{id}}" class="product-item-checkbox" data-sku="{{sku}}" {{#if isAttached}}checked{{/if}} style="width: 18px; height: 18px; accent-color: var(--accent-primary);" />
                   <div style="flex: 1;">
                     <strong style="display: block; font-size: 0.95rem;">{{title}}</strong>
-                    <span style="font-size: 0.85rem; color: var(--accent-primary); font-weight: 600;">{{formattedPrice}} تومان</span>
-                    <span style="display: block; font-size: 0.75rem; color: var(--text-muted); font-family: monospace;">ID: {{id}}</span>
+                    <div>
+                      {{#if formattedSpecialPrice}}
+                        <span style="font-size: 0.85rem; color: var(--accent-primary); font-weight: 600;">{{formattedSpecialPrice}} تومان</span>
+                        <span style="font-size: 0.78rem; color: var(--text-muted); text-decoration: line-through; margin-right: 0.35rem;">{{formattedPrice}}</span>
+                      {{else}}
+                        <span style="font-size: 0.85rem; color: var(--accent-primary); font-weight: 600;">{{formattedPrice}} تومان</span>
+                      {{/if}}
+                    </div>
+                    <span style="display: block; font-size: 0.75rem; color: var(--text-muted); font-family: monospace;">
+                      {{#if sku}}SKU: {{sku}}{{else}}<span style="color: #f59e0b;">بدون SKU</span>{{/if}}
+                    </span>
+                    <span style="display: block; font-size: 0.72rem; color: var(--text-muted); font-family: monospace;">ID: {{id}}</span>
                   </div>
                 </label>
               {{/each}}
@@ -300,11 +373,10 @@
         <div class="alert alert-ok" style="background: rgba(16, 185, 129, 0.1); border-color: rgba(16, 185, 129, 0.3); color: var(--text-main); align-items: flex-start; margin-top: 1rem;">
           <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#10b981" stroke-width="2" style="margin-top: 2px;"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
           <div>
-            <strong style="display: block; margin-bottom: 0.35rem; color: #10b981;">نحوه اتصال به لندینگ و بازگشت از درگاه:</strong>
+            <strong style="display: block; margin-bottom: 0.35rem; color: #10b981;">نحوه اتصال به لندینگ و دریافت تعداد:</strong>
             <p style="font-size: 0.85rem; margin: 0; line-height: 1.6;">
-              در لندینگ، شناسه محصول به عنوان فیلد مخفی <code>&lt;input type="hidden" name="productId" value="..."&gt;</code> ارسال می‌شود.
-              پس از ثبت فرم، کاربر به درگاه پی‌پینگ هدایت شده و پس از پرداخت به آدرس <code>/{{form.slug}}/verify</code> بازمی‌گردد.
-              برای نمایش وضعیت تراکنش، لندینگ شما باید دارای فایل <code>verify.html</code> حاوی تگ با شناسه <code>&lt;div id="content-section"&gt;&lt;/div&gt;</code> باشد.
+              در لندینگ، شناسه محصول با <code>&lt;input type="hidden" name="productId" value="..."&gt;</code> و تعداد با <code>&lt;input type="number" name="quantity" min="1" value="1"&gt;</code> ارسال می‌شود.
+              پس از پرداخت موفق، کاربر به <code>/{{form.slug}}/verify</code> بازمی‌گردد و لندینگ می‌تواند فایل <code>verify.html</code> حاوی <code>&lt;div id="content-section"&gt;&lt;/div&gt;</code> داشته باشد.
             </p>
           </div>
         </div>

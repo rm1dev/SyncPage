@@ -34,6 +34,7 @@ type FormManifestItem = {
   idempotencyKey: string;
   webhookUrl?: string | null;
   webhookMethod?: string;
+  webhookBodyTemplate?: string | null;
   googleSheetUrl?: string | null;
   googleSheetMeta?: unknown;
   otpEnabled?: boolean | null;
@@ -49,6 +50,7 @@ type FormManifestItem = {
 type ProductManifestItem = {
   id: string;
   title: string;
+  sku?: string | null;
   price: number;
   specialPrice?: number | null;
   description?: string | null;
@@ -276,12 +278,16 @@ export class SyncPullService implements OnModuleInit, OnModuleDestroy {
           return {
             landings: Array.isArray(data?.landings) ? data.landings : [],
             forms: Array.isArray(data?.forms) ? data.forms : undefined,
+            products: Array.isArray(data?.products) ? data.products : undefined,
             settings: Array.isArray(data?.settings) ? data.settings : undefined,
             deletedLandings: Array.isArray(data?.deletedLandings)
               ? data.deletedLandings
               : [],
             deletedForms: Array.isArray(data?.deletedForms)
               ? data.deletedForms
+              : [],
+            deletedProducts: Array.isArray(data?.deletedProducts)
+              ? data.deletedProducts
               : [],
           };
         } catch (err) {
@@ -348,12 +354,14 @@ export class SyncPullService implements OnModuleInit, OnModuleDestroy {
           create: {
             id: p.id,
             title: p.title,
+            sku: p.sku ?? null,
             price: p.price,
             specialPrice,
             description: p.description,
           },
           update: {
             title: p.title,
+            sku: p.sku ?? null,
             price: p.price,
             specialPrice,
             description: p.description,
@@ -404,6 +412,9 @@ export class SyncPullService implements OnModuleInit, OnModuleDestroy {
             ...(f.webhookMethod !== undefined
               ? { webhookMethod: f.webhookMethod }
               : {}),
+            ...(f.webhookBodyTemplate !== undefined
+              ? { webhookBodyTemplate: f.webhookBodyTemplate || null }
+              : {}),
             googleSheetUrl: f.googleSheetUrl || null,
             googleSheetMeta: f.googleSheetMeta
               ? (f.googleSheetMeta as Prisma.InputJsonValue)
@@ -426,6 +437,9 @@ export class SyncPullService implements OnModuleInit, OnModuleDestroy {
             webhookUrl: f.webhookUrl || null,
             ...(f.webhookMethod !== undefined
               ? { webhookMethod: f.webhookMethod }
+              : {}),
+            ...(f.webhookBodyTemplate !== undefined
+              ? { webhookBodyTemplate: f.webhookBodyTemplate || null }
               : {}),
             googleSheetUrl: f.googleSheetUrl || null,
             googleSheetMeta: f.googleSheetMeta

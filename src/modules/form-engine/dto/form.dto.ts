@@ -47,6 +47,10 @@ export class CreateFormDto {
 
   @IsOptional()
   @IsString()
+  webhookBodyTemplate?: string | null;
+
+  @IsOptional()
+  @IsString()
   googleSheetUrl?: string | null;
 
   @IsOptional()
@@ -121,6 +125,10 @@ export class UpdateFormDto {
   @ValidateIf((_object, value) => value !== undefined)
   @IsWebhookHeaders()
   webhookHeaders?: Record<string, string>;
+
+  @IsOptional()
+  @IsString()
+  webhookBodyTemplate?: string | null;
 
   @IsOptional()
   @IsString()

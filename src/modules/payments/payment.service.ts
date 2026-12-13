@@ -35,7 +35,7 @@ export class PaymentService {
 
   private readonly listInclude = {
     form: { select: { id: true, title: true, key: true, slug: true } },
-    product: { select: { id: true, title: true, price: true } },
+    product: { select: { id: true, title: true, sku: true, price: true } },
     submission: {
       select: {
         id: true,
@@ -55,11 +55,7 @@ export class PaymentService {
     });
   }
 
-  async listPaginated(
-    filter: PaymentFilter,
-    page: number,
-    pageSize: number,
-  ) {
+  async listPaginated(filter: PaymentFilter, page: number, pageSize: number) {
     const where = this.buildWhere(filter);
     const [total, items, statusSummaries] = await this.prisma.$transaction([
       this.prisma.payment.count({ where }),
@@ -205,9 +201,12 @@ export class PaymentService {
 
   async exportExcel(payments: Awaited<ReturnType<PaymentService['list']>>) {
     const columns = [
+      { header: 'شماره فاکتور', key: 'invoiceNumber', width: 14 },
       { header: 'شناسه پرداخت', key: 'id', width: 36 },
       { header: 'عنوان فرم', key: 'formTitle', width: 22 },
       { header: 'نام محصول', key: 'productTitle', width: 22 },
+      { header: 'کد محصول (SKU)', key: 'productSku', width: 16 },
+      { header: 'تعداد', key: 'quantity', width: 10 },
       { header: 'مبلغ (تومان)', key: 'amount', width: 16 },
       { header: 'وضعیت پرداخت', key: 'status', width: 16 },
       { header: 'کد پیگیری (RefID)', key: 'refId', width: 20 },
@@ -226,9 +225,12 @@ export class PaymentService {
     };
 
     const rows = payments.map((p) => ({
+      invoiceNumber: p.invoiceNumber,
       id: p.id,
       formTitle: p.form?.title || '—',
       productTitle: p.product?.title || '—',
+      productSku: p.product?.sku || '—',
+      quantity: p.quantity,
       amount: p.amount.toLocaleString('fa-IR'),
       status: statusMap[p.status] || p.status,
       refId: p.refId || '—',

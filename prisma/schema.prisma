@@ -21,14 +21,17 @@ enum OutboxStatus {
 }
 
 model IntegrationProfile {
-  id              String   @id @default(uuid())
-  name            String
-  webhookUrl      String?
-  googleSheetUrl  String?
-  googleSheetMeta Json?
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
-  forms           Form[]
+  id                  String   @id @default(uuid())
+  name                String
+  webhookUrl          String?
+  webhookMethod       String   @default("POST")
+  webhookHeaders      Json?
+  webhookBodyTemplate String?
+  googleSheetUrl      String?
+  googleSheetMeta     Json?
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+  forms               Form[]
 }
 
 model Category {
@@ -53,10 +56,11 @@ model Form {
   profileId       String?
   profile         IntegrationProfile? @relation(fields: [profileId], references: [id], onDelete: Restrict)
 
-  webhookUrl      String?
-  webhookMethod   String           @default("POST")
-  webhookHeaders  Json?
-  googleSheetUrl  String?
+  webhookUrl          String?
+  webhookMethod       String           @default("POST")
+  webhookHeaders      Json?
+  webhookBodyTemplate String?
+  googleSheetUrl      String?
   googleSheetMeta Json?            // { "startRow": 2, "columns": { "fullName": "A", "email": "B" } }
   
   // تنظیمات OTP
@@ -270,6 +274,7 @@ enum PaymentStatus {
 model Product {
   id           String        @id @default(uuid())
   title        String
+  sku          String?
   price        Int           // قیمت به تومان
   specialPrice Int?          // قیمت ویژه به تومان (خالی = استفاده از قیمت اصلی)
   description  String?
@@ -300,9 +305,13 @@ model Payment {
   form         Form           @relation(fields: [formId], references: [id], onDelete: Cascade)
   productId    String
   product      Product        @relation(fields: [productId], references: [id], onDelete: Restrict)
-  edgeNodeId   String?
-  edgeNode     EdgeNode?      @relation(fields: [edgeNodeId], references: [id], onDelete: SetNull)
-  amount       Int            // مبلغ به تومان
+  edgeNodeId       String?
+  edgeNode         EdgeNode?      @relation(fields: [edgeNodeId], references: [id], onDelete: SetNull)
+  invoiceNumber    Int            @unique @default(autoincrement())
+  quantity         Int            @default(1)
+  unitPrice        Int?           // قیمت واحد اصلی زمان خرید (تومان)
+  unitSpecialPrice Int?           // قیمت واحد ویژه زمان خرید (تومان)
+  amount           Int            // مبلغ به تومان
   status       PaymentStatus  @default(PENDING)
   payCode      String?
   refId        String?

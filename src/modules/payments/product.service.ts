@@ -26,6 +26,7 @@ export class ProductService {
       ? {
           OR: [
             { title: { contains: query, mode: 'insensitive' } },
+            { sku: { contains: query, mode: 'insensitive' } },
             { description: { contains: query, mode: 'insensitive' } },
           ],
         }
@@ -77,6 +78,7 @@ export class ProductService {
   serialize(product: {
     id: string;
     title: string;
+    sku?: string | null;
     description: string | null;
     price: number;
     specialPrice?: number | null;
@@ -84,6 +86,7 @@ export class ProductService {
     return {
       id: product.id,
       title: product.title,
+      sku: product.sku ?? null,
       description: product.description,
       price: product.price,
       special_price: product.specialPrice ?? null,
@@ -93,6 +96,7 @@ export class ProductService {
 
   async create(data: {
     title: string;
+    sku?: string | null;
     price: number;
     specialPrice?: number | null;
     description?: string | null;
@@ -103,10 +107,12 @@ export class ProductService {
         ? null
         : Math.max(100, Math.floor(data.specialPrice));
     this.assertSpecialPrice(price, specialPrice);
+    const sku = data.sku?.trim() || null;
 
     const product = await this.prisma.product.create({
       data: {
         title: data.title.trim(),
+        sku,
         price,
         specialPrice,
         description: data.description?.trim() || null,
@@ -124,6 +130,7 @@ export class ProductService {
     id: string,
     data: {
       title?: string;
+      sku?: string | null;
       price?: number;
       specialPrice?: number | null;
       description?: string | null;
@@ -149,6 +156,7 @@ export class ProductService {
       where: { id },
       data: {
         ...(data.title !== undefined ? { title: data.title.trim() } : {}),
+        ...(data.sku !== undefined ? { sku: data.sku?.trim() || null } : {}),
         ...(data.price !== undefined ? { price: nextPrice } : {}),
         ...(data.specialPrice !== undefined
           ? { specialPrice: nextSpecialPrice }
@@ -175,11 +183,12 @@ export class ProductService {
         data: { entityType: 'PRODUCT', entityKey: id },
       });
       if (isMaster()) {
+        const idempotencyKey = `product:delete:${id}:${Date.now()}`;
         await tx.outboxEvent.create({
           data: {
             eventType: 'product.sync',
-            idempotencyKey: `product:delete:${id}:${Date.now()}`,
-            payload: { action: 'delete', id },
+            idempotencyKey,
+            payload: { idempotencyKey, action: 'delete', id },
           },
         });
       }
@@ -191,20 +200,24 @@ export class ProductService {
   private async enqueueProductUpsert(product: {
     id: string;
     title: string;
+    sku: string | null;
     price: number;
     specialPrice: number | null;
     description: string | null;
   }) {
+    const idempotencyKey = `product:upsert:${product.id}:${Date.now()}`;
     await this.prisma.outboxEvent.create({
       data: {
         eventType: 'product.sync',
-        idempotencyKey: `product:upsert:${product.id}:${Date.now()}`,
+        idempotencyKey,
         payload: {
+          idempotencyKey,
           action: 'upsert',
           id: product.id,
           product: {
             id: product.id,
             title: product.title,
+            sku: product.sku,
             price: product.price,
             specialPrice: product.specialPrice,
             description: product.description,

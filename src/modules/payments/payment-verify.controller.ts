@@ -128,6 +128,8 @@ export class PaymentVerifyController {
         !callbackError &&
         !!(result?.nextVerificationAt || result?.status === 'PENDING'),
       productTitle: result?.product?.title || 'محصول',
+      quantity: result?.quantity ?? 1,
+      invoiceNumber: result?.invoiceNumber ?? null,
       amount: result?.amount ?? 0,
       refId: result?.refId || '',
       cardNumber: result?.cardNumber || '',
@@ -160,6 +162,8 @@ export class PaymentVerifyController {
       isReversed: boolean;
       isPending: boolean;
       productTitle: string;
+      quantity: number;
+      invoiceNumber: number | null;
       amount: number;
       refId: string;
       cardNumber: string;
@@ -209,6 +213,8 @@ export class PaymentVerifyController {
       isReversed: boolean;
       isPending: boolean;
       productTitle: string;
+      quantity: number;
+      invoiceNumber: number | null;
       amount: number;
       refId: string;
       cardNumber: string;
@@ -239,9 +245,18 @@ export class PaymentVerifyController {
   </div>
   
   <div style="background: #ffffff; border-radius: 8px; border: 1px solid #d1fae5; padding: 1.25rem; margin-bottom: 1.5rem;">
+    ${
+      data.invoiceNumber != null
+        ? `
+    <div style="display: flex; justify-content: space-between; padding: 0.6rem 0; border-bottom: 1px dashed #e5e7eb;">
+      <span style="color: #6b7280; font-size: 0.9rem;">شماره سفارش / فاکتور:</span>
+      <strong style="color: #111827; font-family: monospace;">#${data.invoiceNumber}</strong>
+    </div>`
+        : ''
+    }
     <div style="display: flex; justify-content: space-between; padding: 0.6rem 0; border-bottom: 1px dashed #e5e7eb;">
       <span style="color: #6b7280; font-size: 0.9rem;">محصول سفارش داده شده:</span>
-      <strong style="color: #111827; font-size: 0.95rem;">${this.escape(data.productTitle)}</strong>
+      <strong style="color: #111827; font-size: 0.95rem;">${this.escape(data.productTitle)}${data.quantity > 1 ? ` <span style="color: #059669;">(× ${data.quantity.toLocaleString('fa-IR')} عدد)</span>` : ''}</strong>
     </div>
     <div style="display: flex; justify-content: space-between; padding: 0.6rem 0; border-bottom: 1px dashed #e5e7eb;">
       <span style="color: #6b7280; font-size: 0.9rem;">مبلغ پرداخت شده:</span>

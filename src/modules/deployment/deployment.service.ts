@@ -536,6 +536,7 @@ export class DeploymentService implements OnModuleInit {
         body: f.body,
         webhookUrl: f.webhookUrl,
         webhookMethod: f.webhookMethod,
+        webhookBodyTemplate: f.webhookBodyTemplate,
         googleSheetUrl: f.googleSheetUrl,
         googleSheetMeta: f.googleSheetMeta,
         otpEnabled: f.otpEnabled,
@@ -552,6 +553,7 @@ export class DeploymentService implements OnModuleInit {
       products: products.map((p) => ({
         id: p.id,
         title: p.title,
+        sku: p.sku,
         price: p.price,
         specialPrice: p.specialPrice,
         description: p.description,

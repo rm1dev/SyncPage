@@ -107,6 +107,7 @@
     <table class="data-table">
       <thead>
         <tr>
+          <th>فاکتور</th>
           <th>فرم</th>
           <th>محصول</th>
           <th>مبلغ (تومان)</th>
@@ -121,12 +122,21 @@
       <tbody>
         {{#each payments}}
         <tr>
+          <td style="white-space: nowrap;">
+            <code dir="ltr">#{{invoiceNumber}}</code>
+          </td>
           <td style="font-weight: 600;">
             {{formTitle}}
             <div style="font-size: 0.75rem; color: var(--text-muted);">/{{formSlug}}</div>
           </td>
           <td>
             <strong>{{productTitle}}</strong>
+            {{#if showQuantity}}
+              <span class="status-pill" style="margin-right: 0.35rem;">× {{quantity}}</span>
+            {{/if}}
+            {{#if productSku}}
+              <div style="font-size: 0.75rem; color: var(--text-muted); font-family: monospace;">SKU: {{productSku}}</div>
+            {{/if}}
           </td>
           <td style="white-space: nowrap;">
             <strong style="color: var(--accent-primary); font-size: 1rem;">{{formattedAmount}}</strong>
@@ -182,7 +192,7 @@
         </tr>
         {{else}}
         <tr>
-          <td colspan="9" style="text-align: center; color: var(--text-muted); padding: 2rem;">
+          <td colspan="10" style="text-align: center; color: var(--text-muted); padding: 2rem;">
             هیچ پرداختی با شرایط انتخابی ثبت نشده است.
           </td>
         </tr>

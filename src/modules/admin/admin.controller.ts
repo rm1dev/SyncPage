@@ -25,8 +25,15 @@ import { FormEngineService } from '../form-engine/form-engine.service';
 import {
   adminWebhookHeaders,
   safeForm,
+  safeProfile,
   webhookMethod,
 } from '../form-engine/webhook-config';
+import {
+  extractTemplateVariables,
+  PAYMENT_WEBHOOK_VARIABLES,
+  SKU_REQUIRED_WEBHOOK_VARIABLES,
+  SYSTEM_WEBHOOK_VARIABLES,
+} from '../form-engine/webhook-template';
 import { DeploymentService } from '../deployment/deployment.service';
 import { NodesService } from '../nodes/nodes.service';
 import { VersionService } from '../updates/version.service';
@@ -67,6 +74,67 @@ export class AdminController {
     private readonly payping: PaypingService,
     private readonly geo: GeoService,
   ) {}
+
+  private enrichProfileForUi<
+    T extends {
+      webhookUrl?: string | null;
+      webhookMethod?: string;
+      webhookHeaders?: unknown;
+      webhookBodyTemplate?: string | null;
+      googleSheetUrl?: string | null;
+    },
+  >(profile: T) {
+    const safe = safeProfile(profile);
+    const headerValues =
+      profile.webhookHeaders &&
+      typeof profile.webhookHeaders === 'object' &&
+      !Array.isArray(profile.webhookHeaders)
+        ? Object.values(profile.webhookHeaders as Record<string, string>)
+        : [];
+    const combinedText = [
+      profile.webhookUrl || '',
+      ...headerValues,
+      profile.webhookMethod !== 'GET' ? profile.webhookBodyTemplate || '' : '',
+    ].join(' ');
+
+    const requiredFormFields: string[] = [];
+    const seenFields = new Set<string>();
+    let usesPaymentVars = false;
+    let requiresSku = false;
+    let usesQuantity = false;
+
+    for (const rawVar of extractTemplateVariables(combinedText)) {
+      const lower = rawVar.toLowerCase();
+      if (SYSTEM_WEBHOOK_VARIABLES.has(lower)) continue;
+      if (lower.startsWith('utm_') || lower.startsWith('sp_utm_')) continue;
+      if (PAYMENT_WEBHOOK_VARIABLES.has(lower)) {
+        if (lower === 'quantity') {
+          usesQuantity = true;
+        } else {
+          usesPaymentVars = true;
+        }
+        if (SKU_REQUIRED_WEBHOOK_VARIABLES.has(lower)) {
+          requiresSku = true;
+        }
+        continue;
+      }
+      if (!seenFields.has(lower)) {
+        seenFields.add(lower);
+        requiredFormFields.push(rawVar);
+      }
+    }
+
+    return {
+      ...safe,
+      hasWebhook: Boolean(profile.webhookUrl?.trim()),
+      hasSheet: Boolean(profile.googleSheetUrl?.trim()),
+      hasBodyTemplate: Boolean(profile.webhookBodyTemplate?.trim()),
+      requiredFormFields,
+      usesPaymentVars,
+      requiresSku,
+      usesQuantity,
+    };
+  }
 
   private groupByCategory<
     T extends { category?: { id: string; name: string } | null },
@@ -194,11 +262,13 @@ export class AdminController {
     @Query('flash') flash?: string,
     @Query('error') error?: string,
   ) {
-    const profiles = await this.profiles.list();
+    const profiles = (await this.profiles.list()).map((p) =>
+      this.enrichProfileForUi(p),
+    );
     return {
       layout: 'main',
-      title: 'مدیریت پروفایل‌ها',
-      active: 'forms',
+      title: 'قالب‌های اتصال (وب‌هوک)',
+      active: 'profiles',
       flash,
       error,
       profiles,
@@ -211,9 +281,9 @@ export class AdminController {
   newProfile() {
     return {
       layout: 'main',
-      title: 'افزودن پروفایل',
-      active: 'forms',
-      profile: {},
+      title: 'افزودن قالب اتصال',
+      active: 'profiles',
+      profile: { webhookMethod: 'POST', webhookHeaderNames: [] },
       startRow: 2,
     };
   }
@@ -231,21 +301,31 @@ export class AdminController {
       await this.profiles.create({
         name: body.name,
         webhookUrl: body.webhookUrl || null,
+        webhookMethod: webhookMethod(body.webhookMethod || 'POST'),
+        webhookHeaders: adminWebhookHeaders(body.webhookHeaderRows),
+        webhookBodyTemplate: body.webhookBodyTemplate || null,
         googleSheetUrl: body.googleSheetUrl || null,
         googleSheetMeta: columnMapping
           ? { startRow: Number(body.startRow) || 2, columns: columnMapping }
           : null,
       });
       return res.redirect(
-        '/spadmin/profiles?flash=' + encodeURIComponent('پروفایل ساخته شد'),
+        '/spadmin/profiles?flash=' + encodeURIComponent('قالب اتصال ساخته شد'),
       );
     } catch (err) {
       return res.status(400).render('admin/profile-edit', {
         layout: 'main',
-        title: 'افزودن پروفایل',
+        title: 'افزودن قالب اتصال',
         active: 'profiles',
         error: err instanceof Error ? err.message : 'Create failed',
-        profile: body,
+        profile: {
+          name: body.name,
+          webhookUrl: body.webhookUrl,
+          webhookMethod: body.webhookMethod || 'POST',
+          webhookBodyTemplate: body.webhookBodyTemplate,
+          googleSheetUrl: body.googleSheetUrl,
+          webhookHeaderNames: [],
+        },
         columnMappingJson: body.columnMapping,
         startRow: body.startRow,
       });
@@ -256,12 +336,12 @@ export class AdminController {
   @UseGuards(AdminTokenGuard)
   @Render('admin/profile-edit')
   async editProfile(@Param('id') id: string) {
-    const profile = await this.profiles.getById(id);
+    const profile = safeProfile(await this.profiles.getById(id));
     const meta: any = profile.googleSheetMeta || {};
     return {
       layout: 'main',
-      title: 'ویرایش پروفایل',
-      active: 'forms',
+      title: 'ویرایش قالب اتصال',
+      active: 'profiles',
       profile,
       columnMappingJson: meta.columns
         ? JSON.stringify(meta.columns, null, 2)
@@ -277,13 +357,22 @@ export class AdminController {
     @Body() body: Record<string, string>,
     @Res() res: Response,
   ) {
+    let storedHeaderNames: string[] = [];
     try {
+      const stored = await this.profiles.getById(id);
+      storedHeaderNames = safeProfile(stored).webhookHeaderNames;
       const columnMapping = body.columnMapping
         ? JSON.parse(body.columnMapping)
         : null;
       await this.profiles.update(id, {
         name: body.name,
         webhookUrl: body.webhookUrl || null,
+        webhookMethod: webhookMethod(body.webhookMethod || 'POST'),
+        webhookHeaders: adminWebhookHeaders(
+          body.webhookHeaderRows,
+          stored.webhookHeaders,
+        ),
+        webhookBodyTemplate: body.webhookBodyTemplate || null,
         googleSheetUrl: body.googleSheetUrl || null,
         googleSheetMeta: columnMapping
           ? { startRow: Number(body.startRow) || 2, columns: columnMapping }
@@ -292,16 +381,24 @@ export class AdminController {
       return res.redirect(
         '/spadmin/profiles?flash=' +
           encodeURIComponent(
-            'پروفایل به‌روز شد و تمامی فرم‌های متصل ویرایش شدند.',
+            'قالب اتصال به‌روز شد و تمامی فرم‌های متصل ویرایش شدند.',
           ),
       );
     } catch (err) {
       return res.status(400).render('admin/profile-edit', {
         layout: 'main',
-        title: 'ویرایش پروفایل',
-        active: 'forms',
+        title: 'ویرایش قالب اتصال',
+        active: 'profiles',
         error: err instanceof Error ? err.message : 'Update failed',
-        profile: body,
+        profile: {
+          id,
+          name: body.name,
+          webhookUrl: body.webhookUrl,
+          webhookMethod: body.webhookMethod || 'POST',
+          webhookBodyTemplate: body.webhookBodyTemplate,
+          googleSheetUrl: body.googleSheetUrl,
+          webhookHeaderNames: storedHeaderNames,
+        },
         columnMappingJson: body.columnMapping,
         startRow: body.startRow,
       });
@@ -336,12 +433,13 @@ export class AdminController {
     @Query('flash') flash?: string,
     @Query('error') error?: string,
   ) {
-    const [rawForms, profiles, categories, allProducts] = await Promise.all([
+    const [rawForms, rawProfiles, categories, allProducts] = await Promise.all([
       this.forms.listWithSubmissionCounts(q),
       this.profiles.list(),
       this.categories.list(),
       this.products.list(),
     ]);
+    const profiles = rawProfiles.map((p) => this.enrichProfileForUi(p));
 
     const safeForms = rawForms.map(safeForm);
     let form: any = {
@@ -420,7 +518,10 @@ export class AdminController {
     }
     const products = allProducts.map((p) => ({
       ...p,
+      sku: p.sku || '',
       formattedPrice: p.price.toLocaleString('fa-IR'),
+      formattedSpecialPrice:
+        p.specialPrice != null ? p.specialPrice.toLocaleString('fa-IR') : null,
       isAttached: attachedProductIds.has(p.id),
     }));
 
@@ -535,6 +636,11 @@ export class AdminController {
       const columnMapping = body.columnMapping
         ? JSON.parse(body.columnMapping)
         : null;
+      const rawPids = (body as any).productIds;
+      const productIds = (
+        Array.isArray(rawPids) ? rawPids : rawPids ? [rawPids] : []
+      ).filter((v: string) => Boolean(v) && v !== '__NONE__');
+
       await this.forms.create({
         title: body.title,
         categoryId: body.categoryId || null,
@@ -544,6 +650,7 @@ export class AdminController {
         webhookMethod: webhookMethod(body.webhookMethod),
         webhookHeaders: adminWebhookHeaders(body.webhookHeaderRows),
         webhookUrl: body.webhookUrl || null,
+        webhookBodyTemplate: body.webhookBodyTemplate || null,
         googleSheetUrl: body.googleSheetUrl || null,
         googleSheetMeta: columnMapping
           ? { startRow: Number(body.startRow) || 2, columns: columnMapping }
@@ -559,18 +666,16 @@ export class AdminController {
         profileId: body.profileId || null,
         paymentEnabled:
           body.paymentEnabled === 'true' || body.paymentEnabled === 'on',
-        productIds: Array.isArray((body as any).productIds)
-          ? (body as any).productIds
-          : (body as any).productIds
-            ? [(body as any).productIds]
-            : [],
+        productIds,
       });
       return res.redirect(
         '/spadmin/forms?flash=' + encodeURIComponent('فرم ذخیره شد'),
       );
     } catch (err) {
       const message =
-        'ذخیره فرم ناموفق بود؛ تنظیمات و هدرهای وب‌هوک را بررسی کنید.';
+        err instanceof Error && err.message
+          ? err.message
+          : 'ذخیره فرم ناموفق بود؛ تنظیمات و هدرهای وب‌هوک را بررسی کنید.';
       return res
         .status(400)
         .redirect(`/spadmin/forms?new=1&error=${encodeURIComponent(message)}`);
@@ -590,6 +695,11 @@ export class AdminController {
         ? JSON.parse(body.columnMapping)
         : null;
       const stored = await this.forms.getById(id);
+      const rawPids = (body as any).productIds;
+      const productIds = (
+        Array.isArray(rawPids) ? rawPids : rawPids ? [rawPids] : []
+      ).filter((v: string) => Boolean(v) && v !== '__NONE__');
+
       await this.forms.update(id, {
         webhookMethod:
           body.webhookMethod === undefined
@@ -599,6 +709,10 @@ export class AdminController {
           body.webhookHeaderRows,
           stored.webhookHeaders,
         ),
+        webhookBodyTemplate:
+          body.webhookBodyTemplate === undefined
+            ? undefined
+            : body.webhookBodyTemplate || null,
         title: body.title,
         categoryId: body.categoryId || null,
         slug: body.slug,
@@ -619,18 +733,16 @@ export class AdminController {
         profileId: body.profileId || null,
         paymentEnabled:
           body.paymentEnabled === 'true' || body.paymentEnabled === 'on',
-        productIds: Array.isArray((body as any).productIds)
-          ? (body as any).productIds
-          : (body as any).productIds
-            ? [(body as any).productIds]
-            : [],
+        productIds,
       });
       return res.redirect(
         '/spadmin/forms?flash=' + encodeURIComponent('فرم به‌روز شد'),
       );
     } catch (err) {
       const message =
-        'ویرایش فرم ناموفق بود؛ تنظیمات و هدرهای وب‌هوک را بررسی کنید.';
+        err instanceof Error && err.message
+          ? err.message
+          : 'ویرایش فرم ناموفق بود؛ تنظیمات و هدرهای وب‌هوک را بررسی کنید.';
       return res
         .status(400)
         .redirect(
@@ -710,6 +822,7 @@ export class AdminController {
   @UseGuards(AdminTokenGuard)
   async createProduct(
     @Body('title') title: string,
+    @Body('sku') sku: string,
     @Body('price') price: string,
     @Body('specialPrice') specialPrice: string,
     @Body('description') description: string,
@@ -728,6 +841,7 @@ export class AdminController {
       const numSpecialPrice = this.parseSpecialPrice(specialPrice, numPrice);
       await this.products.create({
         title,
+        sku,
         price: numPrice,
         specialPrice: numSpecialPrice,
         description,
@@ -747,6 +861,7 @@ export class AdminController {
   async updateProduct(
     @Param('id') id: string,
     @Body('title') title: string,
+    @Body('sku') sku: string,
     @Body('price') price: string,
     @Body('specialPrice') specialPrice: string,
     @Body('description') description: string,
@@ -765,6 +880,7 @@ export class AdminController {
       const numSpecialPrice = this.parseSpecialPrice(specialPrice, numPrice);
       await this.products.update(id, {
         title,
+        sku,
         price: numPrice,
         specialPrice: numSpecialPrice,
         description,
@@ -1395,9 +1511,13 @@ export class AdminController {
 
       return {
         id: p.id,
+        invoiceNumber: p.invoiceNumber,
         formTitle: p.form?.title || '—',
         formSlug: p.form?.slug || '',
         productTitle: p.product?.title || '—',
+        productSku: p.product?.sku || null,
+        quantity: p.quantity,
+        showQuantity: p.quantity > 1,
         amount: p.amount,
         formattedAmount: p.amount.toLocaleString('fa-IR'),
         status: p.status,

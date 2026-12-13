@@ -6,8 +6,8 @@ import { ProductService } from './product.service';
  * روی هر دو نقش (Master/Edge) سرو می‌شود؛ PaymentsModule بدون شرط نقش
  * در app.module.ts مانت می‌شود و ProductService داده سینک‌شده محلی را می‌خواند.
  *
- * خروجی هر محصول دقیقاً شامل این شش فیلد است:
- *   id, title, description, price, special_price, final_price
+ * خروجی هر محصول شامل این هفت فیلد است:
+ *   id, title, sku, description, price, special_price, final_price
  * که final_price برابر specialPrice ?? price است.
  */
 @Controller('api/products')

@@ -24,6 +24,9 @@ export function enqueueSubmissionSync(
       payment: {
         id: payment.id,
         productId: payment.productId,
+        quantity: payment.quantity,
+        unitPrice: payment.unitPrice,
+        unitSpecialPrice: payment.unitSpecialPrice,
         amount: payment.amount,
         status: payment.status,
         payCode: payment.payCode,

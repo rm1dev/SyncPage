@@ -175,6 +175,11 @@ export class SyncConsumerController {
             ...(payload.form.webhookMethod !== undefined
               ? { webhookMethod: payload.form.webhookMethod }
               : {}),
+            ...(payload.form.webhookBodyTemplate !== undefined
+              ? {
+                  webhookBodyTemplate: payload.form.webhookBodyTemplate || null,
+                }
+              : {}),
             googleSheetUrl: payload.form.googleSheetUrl || null,
             googleSheetMeta: payload.form.googleSheetMeta
               ? (payload.form.googleSheetMeta as Prisma.InputJsonValue)
@@ -197,6 +202,11 @@ export class SyncConsumerController {
             webhookUrl: payload.form.webhookUrl || null,
             ...(payload.form.webhookMethod !== undefined
               ? { webhookMethod: payload.form.webhookMethod }
+              : {}),
+            ...(payload.form.webhookBodyTemplate !== undefined
+              ? {
+                  webhookBodyTemplate: payload.form.webhookBodyTemplate || null,
+                }
               : {}),
             googleSheetUrl: payload.form.googleSheetUrl || null,
             googleSheetMeta: payload.form.googleSheetMeta
@@ -246,22 +256,53 @@ export class SyncConsumerController {
   @EventPattern('product.sync')
   async handleProductSync(
     @Payload()
-    payload: {
+    raw:
+      | {
+          idempotencyKey: string;
+          action: 'upsert' | 'delete';
+          id: string;
+          product?: {
+            id: string;
+            title: string;
+            sku?: string | null;
+            price: number;
+            specialPrice: number | null;
+            description: string | null;
+          };
+        }
+      | {
+          pattern?: string;
+          data?: {
+            idempotencyKey: string;
+            action: 'upsert' | 'delete';
+            id: string;
+            product?: {
+              id: string;
+              title: string;
+              sku?: string | null;
+              price: number;
+              specialPrice: number | null;
+              description: string | null;
+            };
+          };
+        },
+    @Ctx() context: RmqContext,
+  ) {
+    const channel = context.getChannelRef();
+    const originalMsg = context.getMessage();
+    const payload = this.unwrap<{
       idempotencyKey: string;
       action: 'upsert' | 'delete';
       id: string;
       product?: {
         id: string;
         title: string;
+        sku?: string | null;
         price: number;
         specialPrice: number | null;
         description: string | null;
       };
-    },
-    @Ctx() context: RmqContext,
-  ) {
-    const channel = context.getChannelRef();
-    const originalMsg = context.getMessage();
+    }>(raw);
 
     try {
       if (!isEdge()) {
@@ -299,12 +340,14 @@ export class SyncConsumerController {
           create: {
             id: payload.product.id,
             title: payload.product.title,
+            sku: payload.product.sku ?? null,
             price: payload.product.price,
             specialPrice,
             description: payload.product.description,
           },
           update: {
             title: payload.product.title,
+            sku: payload.product.sku ?? null,
             price: payload.product.price,
             specialPrice,
             description: payload.product.description,

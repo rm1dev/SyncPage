@@ -8,20 +8,25 @@ import axios, { AxiosError } from 'axios';
 import { Payment, Prisma } from '@prisma/client';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { isMaster } from '../../config/role';
-import { webhookHeaders, webhookMethod } from './webhook-config';
+import {
+  isJsonContentType,
+  webhookHeaders,
+  webhookMethod,
+} from './webhook-config';
+import {
+  buildWebhookContext,
+  computePaymentPricing,
+  renderWebhookBody,
+  renderWebhookHeaders,
+  renderWebhookUrl,
+  WebhookPaymentContext,
+  WebhookTemplateContext,
+  withoutUtmWhenDisabled,
+} from './webhook-template';
 
 const PAYMENT_WEBHOOK_EVENT = 'form.payment.webhook';
 
-type WebhookPayment = Pick<
-  Payment,
-  | 'id'
-  | 'productId'
-  | 'amount'
-  | 'status'
-  | 'refId'
-  | 'verifiedAt'
-  | 'settledAt'
->;
+type WebhookPayment = WebhookPaymentContext;
 
 @Injectable()
 export class WebhookService implements OnModuleInit, OnModuleDestroy {
@@ -76,7 +81,10 @@ export class WebhookService implements OnModuleInit, OnModuleDestroy {
           if (!event) return;
           const submission = await tx.formSubmission.findUnique({
             where: { id: event.payload.submissionId },
-            include: { form: true, payment: true },
+            include: {
+              form: true,
+              payment: { include: { product: true } },
+            },
           });
           if (submission?.payment?.status === 'COMPLETED') {
             await this.dispatch(
@@ -106,9 +114,11 @@ export class WebhookService implements OnModuleInit, OnModuleDestroy {
     form: {
       title: string;
       key: string;
+      slug?: string;
       webhookUrl?: string | null;
       webhookMethod?: string;
       webhookHeaders?: unknown;
+      webhookBodyTemplate?: string | null;
       googleSheetUrl?: string | null;
       googleSheetMeta?: unknown;
       sendUtmToWebhook?: boolean;
@@ -132,6 +142,7 @@ export class WebhookService implements OnModuleInit, OnModuleDestroy {
     if (form.webhookUrl) {
       const maxRetries = 3;
       let success = false;
+      const ctx = buildWebhookContext(form, submission);
       const data = this.webhookData(form, submission);
 
       while (attempts < maxRetries && !success) {
@@ -140,8 +151,10 @@ export class WebhookService implements OnModuleInit, OnModuleDestroy {
           const result = await this.sendWebhook(
             form.webhookUrl,
             data,
+            ctx,
             form.webhookMethod,
             form.webhookHeaders,
+            form.webhookBodyTemplate,
           );
           await this.recordInvocation(submission.id, attempts, result, db);
           success = true;
@@ -151,7 +164,7 @@ export class WebhookService implements OnModuleInit, OnModuleDestroy {
         } catch (err: unknown) {
           const result = this.failedWebhookResult(
             form.webhookUrl,
-            data,
+            ctx,
             err,
             form.webhookHeaders,
           );
@@ -190,7 +203,7 @@ export class WebhookService implements OnModuleInit, OnModuleDestroy {
     }
 
     if (form.googleSheetUrl) {
-      const sheetPayload = this.withoutUtmWhenDisabled(
+      const sheetPayload = withoutUtmWhenDisabled(
         submission.payload,
         form.sendUtmToSheet,
       );
@@ -212,7 +225,7 @@ export class WebhookService implements OnModuleInit, OnModuleDestroy {
   async retryFailedWebhook(submissionId: string) {
     const submission = await this.prisma.formSubmission.findUnique({
       where: { id: submissionId },
-      include: { form: true, payment: true },
+      include: { form: true, payment: { include: { product: true } } },
     });
 
     if (!submission || !submission.form.webhookUrl) {
@@ -230,18 +243,22 @@ export class WebhookService implements OnModuleInit, OnModuleDestroy {
       data: { webhookStatus: 'PENDING', webhookAttempts: { increment: 1 } },
     });
 
-    const data = this.webhookData(submission.form, {
+    const normalizedSubmission = {
       ...submission,
       payload: submission.payload as Record<string, unknown>,
-    });
+    };
+    const ctx = buildWebhookContext(submission.form, normalizedSubmission);
+    const data = this.webhookData(submission.form, normalizedSubmission);
     const attempt = submission.webhookAttempts + 1;
 
     try {
       const result = await this.sendWebhook(
         submission.form.webhookUrl,
         data,
+        ctx,
         submission.form.webhookMethod,
         submission.form.webhookHeaders,
+        submission.form.webhookBodyTemplate,
       );
       await this.recordInvocation(submissionId, attempt, result);
       await this.prisma.formSubmission.update({
@@ -252,7 +269,7 @@ export class WebhookService implements OnModuleInit, OnModuleDestroy {
     } catch (err: unknown) {
       const result = this.failedWebhookResult(
         submission.form.webhookUrl,
-        data,
+        ctx,
         err,
         submission.form.webhookHeaders,
       );
@@ -270,52 +287,51 @@ export class WebhookService implements OnModuleInit, OnModuleDestroy {
     submission: Parameters<WebhookService['dispatch']>[1],
   ) {
     const payment = submission.payment;
+    const pricing = payment ? computePaymentPricing(payment) : null;
     return {
       formKey: form.key,
       formTitle: form.title,
       submissionId: submission.id,
-      payload: this.withoutUtmWhenDisabled(
+      payload: withoutUtmWhenDisabled(
         submission.payload,
         form.sendUtmToWebhook,
       ),
       createdAt: submission.createdAt.toISOString(),
-      ...(payment?.status === 'COMPLETED' && {
-        payment: {
-          id: payment.id,
-          productId: payment.productId,
-          amount: payment.amount,
-          status: payment.status,
-          refId: payment.refId,
-          verifiedAt: payment.verifiedAt?.toISOString() ?? null,
-          settledAt: payment.settledAt?.toISOString() ?? null,
-        },
-      }),
+      ...(payment?.status === 'COMPLETED' &&
+        pricing && {
+          payment: {
+            id: payment.id,
+            invoiceNumber: payment.invoiceNumber ?? null,
+            productId: payment.productId,
+            productSku: payment.product?.sku ?? null,
+            productTitle: payment.product?.title ?? null,
+            quantity: pricing.quantity,
+            unitPrice: pricing.unitPrice,
+            unitSpecialPrice: pricing.unitSpecialPrice,
+            totalDiscount: pricing.totalDiscount,
+            amount: payment.amount,
+            status: payment.status,
+            refId: payment.refId,
+            verifiedAt: payment.verifiedAt?.toISOString() ?? null,
+            settledAt: payment.settledAt?.toISOString() ?? null,
+          },
+        }),
     };
-  }
-
-  private withoutUtmWhenDisabled(
-    payload: Record<string, unknown>,
-    sendUtm: boolean | undefined,
-  ) {
-    const result = { ...payload };
-    if (sendUtm === false) {
-      Object.keys(result).forEach((key) => {
-        if (key.startsWith('sp_utm_') || key.startsWith('utm_')) {
-          delete result[key];
-        }
-      });
-    }
-    return result;
   }
 
   private async sendWebhook(
     templateUrl: string,
     data: Record<string, unknown>,
+    ctx: WebhookTemplateContext,
     configuredMethod?: string,
     configuredHeaders?: unknown,
+    bodyTemplate?: string | null,
   ) {
     const method = webhookMethod(configuredMethod);
-    const custom = webhookHeaders(configuredHeaders ?? {});
+    const custom = renderWebhookHeaders(
+      webhookHeaders(configuredHeaders ?? {}),
+      ctx,
+    );
     const confidential = Object.keys(custom).length > 0;
     const headers = Object.fromEntries(
       Object.entries({
@@ -325,12 +341,18 @@ export class WebhookService implements OnModuleInit, OnModuleDestroy {
     );
     for (const [key, value] of Object.entries(custom))
       headers[key.toLowerCase()] = value;
-    const resolvedUrl = this.resolveWebhookUrl(templateUrl, data);
+    const resolvedUrl = renderWebhookUrl(templateUrl, ctx);
+    const bodyPayload =
+      method === 'GET'
+        ? undefined
+        : bodyTemplate?.trim()
+          ? renderWebhookBody(bodyTemplate, ctx, isJsonContentType(custom))
+          : JSON.stringify(data);
     const startedAt = Date.now();
     const response = await axios({
       method,
       url: resolvedUrl,
-      ...(method === 'GET' ? {} : { data: JSON.stringify(data) }),
+      ...(method === 'GET' ? {} : { data: bodyPayload }),
       timeout: 10000,
       headers,
       beforeRedirect: (options) => {
@@ -366,7 +388,7 @@ export class WebhookService implements OnModuleInit, OnModuleDestroy {
 
   private failedWebhookResult(
     templateUrl: string,
-    data: Record<string, unknown>,
+    ctx: WebhookTemplateContext,
     err: unknown,
     configuredHeaders?: unknown,
   ) {
@@ -374,12 +396,15 @@ export class WebhookService implements OnModuleInit, OnModuleDestroy {
       !!configuredHeaders && Object.keys(configuredHeaders).length > 0;
     const axiosError = axios.isAxiosError(err) ? (err as AxiosError) : null;
     const response = axiosError?.response;
+    const errMsg = err instanceof Error ? err.message : '';
     const message = response
       ? `Webhook request failed (HTTP ${response.status})`
-      : 'Webhook request failed';
+      : errMsg && !axiosError
+        ? errMsg
+        : 'Webhook request failed';
     return {
       requestUrl: this.safeUrl(
-        this.resolveWebhookUrl(templateUrl, data),
+        renderWebhookUrl(templateUrl, ctx),
         confidential,
       ),
       success: false,
@@ -429,64 +454,6 @@ export class WebhookService implements OnModuleInit, OnModuleDestroy {
       .catch((error) =>
         this.logger.error('Failed to record webhook invocation'),
       );
-  }
-
-  private resolveWebhookUrl(
-    templateUrl: string,
-    data: Record<string, unknown>,
-  ) {
-    let resolvedUrl = templateUrl;
-    const payload = (data.payload || {}) as Record<string, unknown>;
-
-    const payment = data.payment as ReturnType<
-      WebhookService['webhookData']
-    >['payment'];
-    const paymentFields = payment
-      ? {
-          payment_id: payment.id,
-          payment_product_id: payment.productId,
-          payment_amount: payment.amount,
-          payment_status: payment.status,
-          payment_ref_id: payment.refId,
-          payment_verified_at: payment.verifiedAt,
-          payment_settled_at: payment.settledAt,
-        }
-      : {};
-    for (const [key, val] of [
-      ...Object.entries(paymentFields),
-      ...Object.entries(payload),
-    ]) {
-      const encodedVal = encodeURIComponent(String(val ?? ''));
-      for (const pattern of [
-        new RegExp(`\\$${key}\\$`, 'gi'),
-        new RegExp(`\\{${key}\\}`, 'gi'),
-      ]) {
-        resolvedUrl = resolvedUrl.replace(pattern, encodedVal);
-      }
-    }
-
-    resolvedUrl = resolvedUrl.replace(/\$[A-Za-z0-9_]+\$/g, '');
-    resolvedUrl = resolvedUrl.replace(/\{[A-Za-z0-9_]+\}/g, '');
-
-    try {
-      const urlObj = new URL(resolvedUrl);
-      for (const [key, val] of Object.entries(payload)) {
-        if (
-          (key.startsWith('utm_') || key.startsWith('sp_utm_')) &&
-          !urlObj.searchParams.has(key) &&
-          val !== undefined &&
-          val !== null &&
-          val !== ''
-        ) {
-          urlObj.searchParams.append(key, String(val));
-        }
-      }
-      resolvedUrl = urlObj.toString();
-    } catch {
-      this.logger.warn('Could not parse webhook URL to append UTMs');
-    }
-
-    return resolvedUrl;
   }
 
   private safeUrl(value: string, confidential: boolean) {

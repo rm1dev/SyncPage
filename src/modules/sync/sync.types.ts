@@ -28,6 +28,7 @@ export interface FormSyncPayload {
     body: unknown;
     webhookUrl?: string | null;
     webhookMethod?: string;
+    webhookBodyTemplate?: string | null;
     googleSheetUrl?: string | null;
     googleSheetMeta?: unknown;
     otpEnabled?: boolean | null;
@@ -54,6 +55,9 @@ export interface FormSubmissionSyncPayload {
   payment?: {
     id: string;
     productId: string;
+    quantity?: number;
+    unitPrice?: number | null;
+    unitSpecialPrice?: number | null;
     amount: number;
     status: 'PENDING' | 'COMPLETED' | 'FAILED' | 'REVERSED';
     payCode?: string | null;

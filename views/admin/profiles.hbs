@@ -4,13 +4,13 @@
       <button id="mobile-nav-toggle" class="mobile-nav-toggle" aria-label="Toggle Sidebar">
         <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
       </button>
-      <h1>مدیریت پروفایل‌ها</h1>
+      <h1>قالب‌های اتصال (وب‌هوک و گوگل شیت)</h1>
     </div>
-    <span class="subtitle">تنظیمات اتصال فرم‌ها به وب‌هوک و گوگل شیت برای استفاده مجدد</span>
+    <span class="subtitle">یک‌بار قالب اتصال CRM یا گوگل شیت را بسازید و با یک کلیک روی هر لندینگ استفاده کنید</span>
   </div>
   <a href="/spadmin/profiles/new" class="btn btn-primary">
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-    <span>افزودن پروفایل</span>
+    <span>ساخت قالب اتصال جدید</span>
   </a>
 </header>
 
@@ -27,18 +27,27 @@
   </div>
 {{/if}}
 
+<div class="alert alert-ok" style="background: rgba(6, 182, 212, 0.08); border-color: rgba(6, 182, 212, 0.25); color: var(--text-main);">
+  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--accent-primary)" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+  <div style="font-size: 0.9rem;">
+    <strong>نکته برای تیم فنی و کارشناسان:</strong>
+    قالب‌های اتصال (مثلاً «ثبت سفارش در CRM») شامل آدرس سرور، هدرهای امنیتی و ساختار JSON هستند. وقتی این قالب ساخته شود، کارشناس سایت هنگام ساخت فرم فقط قالب را انتخاب می‌کند و نیازی به تنظیم دستی وب‌هوک یا کار با JSON ندارد.
+  </div>
+</div>
+
 <div class="content-wrapper">
   <div class="section-header">
-    <span>پروفایل‌های تعریف شده</span>
-    <span class="status-pill">{{profiles.length}} پروفایل</span>
+    <span>قالب‌های تعریف‌شده</span>
+    <span class="status-pill">{{profiles.length}} قالب</span>
   </div>
   <div class="table-responsive">
     <table class="data-table">
       <thead>
         <tr>
-          <th>نام پروفایل</th>
-          <th>آدرس وب‌هوک</th>
-          <th>آدرس گوگل شیت</th>
+          <th>نام قالب</th>
+          <th>وب‌هوک و ساختار</th>
+          <th>گوگل شیت</th>
+          <th>فیلدهای موردنیاز فرم</th>
           <th>فرم‌های متصل</th>
           <th class="actions">عملیات</th>
         </tr>
@@ -46,30 +55,59 @@
       <tbody>
         {{#each profiles}}
         <tr>
-          <td style="font-weight: 600;">{{name}}</td>
           <td>
+            <div style="font-weight: 600;">{{name}}</div>
             {{#if webhookUrl}}
-              <span class="status-pill status-ok">متصل</span>
-            {{else}}
-              <span class="status-pill">—</span>
+              <div style="font-size: 0.76rem; color: var(--text-muted); max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" dir="ltr">{{webhookUrl}}</div>
             {{/if}}
           </td>
           <td>
-            {{#if googleSheetUrl}}
+            <div style="display: flex; gap: 0.35rem; flex-wrap: wrap; align-items: center;">
+              {{#if hasWebhook}}
+                <code dir="ltr">{{webhookMethod}}</code>
+                {{#if hasBodyTemplate}}
+                  <span class="status-pill status-ok">قالب JSON سفارشی</span>
+                {{else}}
+                  <span class="status-pill">استاندارد</span>
+                {{/if}}
+                {{#if hasWebhookHeaders}}
+                  <span class="status-pill">{{webhookHeaderNames.length}} هدر</span>
+                {{/if}}
+              {{else}}
+                <span style="color: var(--text-muted); font-size: 0.85rem;">غیرفعال</span>
+              {{/if}}
+            </div>
+          </td>
+          <td>
+            {{#if hasSheet}}
               <span class="status-pill status-ok">متصل</span>
             {{else}}
-              <span class="status-pill">—</span>
+              <span style="color: var(--text-muted); font-size: 0.85rem;">—</span>
             {{/if}}
           </td>
           <td>
-            <span class="status-pill">{{_count.forms}}</span>
+            {{#if requiredFormFields.length}}
+              <div style="display: flex; gap: 0.25rem; flex-wrap: wrap;">
+                {{#each requiredFormFields}}
+                  <code style="font-size: 0.74rem;">{{this}}</code>
+                {{/each}}
+              </div>
+            {{else}}
+              <span style="color: var(--text-muted); font-size: 0.82rem;">فقط متغیرهای سیستمی/پرداخت</span>
+            {{/if}}
+            {{#if usesPaymentVars}}
+              <div style="margin-top: 0.3rem;"><span class="mini-badge mini-badge-amber">نیازمند پرداخت آنلاین</span></div>
+            {{/if}}
+          </td>
+          <td>
+            <span class="status-pill">{{_count.forms}} فرم</span>
           </td>
           <td class="actions">
             <a href="/spadmin/profiles/{{id}}" class="btn-subtle">
               <span>ویرایش</span>
             </a>
             {{#if (eq _count.forms 0)}}
-              <form method="post" action="/spadmin/profiles/{{id}}/delete" style="display:inline;" onsubmit="return confirm('آیا از حذف این پروفایل اطمینان دارید؟');">
+              <form method="post" action="/spadmin/profiles/{{id}}/delete" style="display:inline;" onsubmit="return confirm('آیا از حذف این قالب اطمینان دارید؟');">
                 <button type="submit" class="btn-subtle" style="color: var(--color-danger); margin-right: 0.5rem;">حذف</button>
               </form>
             {{else}}
@@ -79,8 +117,8 @@
         </tr>
         {{else}}
         <tr>
-          <td colspan="5" style="text-align: center; color: var(--text-muted); padding: 2rem;">
-            هیچ پروفایلی ثبت نشده است. با «افزودن پروفایل» شروع کنید.
+          <td colspan="6" style="text-align: center; color: var(--text-muted); padding: 2.5rem;">
+            هنوز هیچ قالبی ثبت نشده است. با دکمه «ساخت قالب اتصال جدید» شروع کنید.
           </td>
         </tr>
         {{/each}}

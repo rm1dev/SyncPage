@@ -79,6 +79,36 @@ export function safeForm<T extends { webhookHeaders?: unknown }>(form: T) {
   };
 }
 
+export function safeProfile<T extends { webhookHeaders?: unknown }>(
+  profile: T,
+) {
+  return safeForm(profile);
+}
+
+export function webhookBodyTemplate(value: unknown): string | null {
+  if (value === undefined || value === null || value === '') return null;
+  if (typeof value !== 'string') {
+    throw new BadRequestException('قالب بدنه وب‌هوک معتبر نیست');
+  }
+  if (Buffer.byteLength(value, 'utf8') > 65536) {
+    throw new BadRequestException(
+      'حجم قالب بدنه وب‌هوک بیش از حد مجاز است (حداکثر ۶۴ کیلوبایت)',
+    );
+  }
+  return value.trim() ? value : null;
+}
+
+export function isJsonContentType(
+  headers?: Record<string, string> | null,
+): boolean {
+  if (!headers) return true;
+  const contentTypeEntry = Object.entries(headers).find(
+    ([key]) => key.toLowerCase() === 'content-type',
+  );
+  if (!contentTypeEntry || !contentTypeEntry[1].trim()) return true;
+  return contentTypeEntry[1].toLowerCase().includes('json');
+}
+
 export function adminWebhookHeaders(
   raw: string | undefined,
   stored: unknown = {},
