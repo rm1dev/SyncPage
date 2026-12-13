@@ -4,7 +4,10 @@ import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { isEdge, isMaster } from '../../config/role';
 import { LandingApplyService } from './landing-apply.service';
-import { WebhookService } from '../form-engine/webhook.service';
+import {
+  InvalidSubmissionSyncPayload,
+  SubmissionSyncService,
+} from './submission-sync.service';
 import {
   FormSubmissionSyncPayload,
   FormSyncPayload,
@@ -18,7 +21,7 @@ export class SyncConsumerController {
   constructor(
     private readonly prisma: PrismaService,
     private readonly landingApply: LandingApplyService,
-    private readonly webhook: WebhookService,
+    private readonly submissions: SubmissionSyncService,
   ) {}
 
   @EventPattern('landing.sync')
@@ -376,130 +379,14 @@ export class SyncConsumerController {
         return;
       }
 
-      if (
-        !payloadRaw?.idempotencyKey ||
-        !payloadRaw.submissionId ||
-        !payloadRaw.formKey ||
-        !payloadRaw.createdAt ||
-        !Number.isInteger(payloadRaw.syncVersion) ||
-        payloadRaw.syncVersion < 1 ||
-        !['NOT_REQUIRED', 'UNVERIFIED', 'VERIFIED'].includes(
-          payloadRaw.otpStatus,
-        )
-      ) {
-        this.logger.error('Invalid form.submission.sync payload');
-        channel.ack(originalMsg);
-        return;
-      }
-
-      if (await this.landingApply.alreadyProcessed(payloadRaw.idempotencyKey)) {
-        channel.ack(originalMsg);
-        return;
-      }
-
-      const form = await this.prisma.form.findUnique({
-        where: { key: payloadRaw.formKey },
-      });
-      if (!form) {
-        throw new Error(`Form not found on master: ${payloadRaw.formKey}`);
-      }
-
-      const payload = { ...payloadRaw.payload };
-      const existing = await this.prisma.formSubmission.findUnique({
-        where: { id: payloadRaw.submissionId },
-      });
-      const isNewer =
-        !existing || payloadRaw.syncVersion > existing.syncVersion;
-
-      if (isNewer) {
-        let edgeNodeIdToSave = payloadRaw.edgeNodeId || null;
-        if (edgeNodeIdToSave) {
-          const nodeExists = await this.prisma.edgeNode.findUnique({
-            where: { id: edgeNodeIdToSave },
-            select: { id: true },
-          });
-          if (!nodeExists) {
-            edgeNodeIdToSave = null;
-          }
-        }
-
-        await this.prisma.formSubmission.upsert({
-          where: { id: payloadRaw.submissionId },
-          create: {
-            id: payloadRaw.submissionId,
-            formId: form.id,
-            edgeNodeId: edgeNodeIdToSave,
-            payload: payload as Prisma.InputJsonValue,
-            otpStatus: payloadRaw.otpStatus,
-            syncVersion: payloadRaw.syncVersion,
-            createdAt: new Date(payloadRaw.createdAt),
-            verifiedAt: payloadRaw.verifiedAt
-              ? new Date(payloadRaw.verifiedAt)
-              : null,
-          },
-          update: {
-            edgeNodeId: edgeNodeIdToSave,
-            otpStatus: payloadRaw.otpStatus,
-            syncVersion: payloadRaw.syncVersion,
-            verifiedAt: payloadRaw.verifiedAt
-              ? new Date(payloadRaw.verifiedAt)
-              : null,
-          },
-        });
-
-        if (payloadRaw.payment) {
-          const p = payloadRaw.payment;
-          await this.prisma.payment.upsert({
-            where: { submissionId: payloadRaw.submissionId },
-            create: {
-              id: p.id,
-              submissionId: payloadRaw.submissionId,
-              formId: form.id,
-              productId: p.productId,
-              edgeNodeId: edgeNodeIdToSave,
-              amount: p.amount,
-              status: p.status as any,
-              payCode: p.payCode || null,
-              refId: p.refId || null,
-              clientRefId: p.clientRefId || null,
-              cardNumber: p.cardNumber || null,
-              cardHashPan: p.cardHashPan || null,
-              errorMessage: p.errorMessage || null,
-              verifiedAt: p.verifiedAt ? new Date(p.verifiedAt) : null,
-            },
-            update: {
-              status: p.status as any,
-              payCode: p.payCode || null,
-              refId: p.refId || null,
-              cardNumber: p.cardNumber || null,
-              cardHashPan: p.cardHashPan || null,
-              errorMessage: p.errorMessage || null,
-              verifiedAt: p.verifiedAt ? new Date(p.verifiedAt) : null,
-            },
-          });
-        }
-      }
-
-      await this.landingApply.markProcessed(payloadRaw.idempotencyKey);
-      this.logger.log(
-        `Form submission synced on master: ${payloadRaw.submissionId}`,
-      );
-
-      // فرم دارای پرداخت فقط در صورت پرداخت موفق ارسال می‌شود
-      const shouldDispatch = form.paymentEnabled
-        ? payloadRaw.payment?.status === 'COMPLETED'
-        : !existing && isNewer;
-
-      if (shouldDispatch) {
-        await this.webhook.dispatch(form, {
-          id: payloadRaw.submissionId,
-          payload,
-          createdAt: new Date(payloadRaw.createdAt),
-        });
-      }
-
+      await this.submissions.receive(payloadRaw);
       channel.ack(originalMsg);
     } catch (err) {
+      if (err instanceof InvalidSubmissionSyncPayload) {
+        this.logger.error(err.message);
+        channel.ack(originalMsg);
+        return;
+      }
       this.fail(err, channel, originalMsg);
     }
   }

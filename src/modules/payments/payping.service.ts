@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import axios from 'axios';
 import { PrismaService } from '../../common/prisma/prisma.service';
 
@@ -27,6 +28,25 @@ export interface PaypingReverseResult {
   errorMessage?: string;
 }
 
+export enum PaypingPaymentStatus {
+  Ready = 0,
+  AwaitingVerification = 5,
+  Failed = 10,
+  AwaitingSettlement = 15,
+  Reversing = 20,
+  Succeeded = 25,
+  Reversed = 30,
+}
+
+export interface PaypingPaymentReport {
+  code: string;
+  amount: number; // The report API returns rials.
+  clientRefId: string;
+  refId: string;
+  paymentStatus: PaypingPaymentStatus;
+  cardNo?: string;
+}
+
 @Injectable()
 export class PaypingService {
   private readonly logger = new Logger(PaypingService.name);
@@ -34,8 +54,10 @@ export class PaypingService {
 
   constructor(private readonly prisma: PrismaService) {}
 
-  async getApiToken(): Promise<string | null> {
-    const setting = await this.prisma.systemSetting.findUnique({
+  async getApiToken(
+    db: Pick<Prisma.TransactionClient, 'systemSetting'> = this.prisma,
+  ): Promise<string | null> {
+    const setting = await db.systemSetting.findUnique({
       where: { key: 'PAYPING_API_TOKEN' },
     });
     return setting?.value || process.env.PAYPING_API_TOKEN || null;
@@ -130,8 +152,9 @@ export class PaypingService {
     paymentRefId: string,
     paymentCode: string,
     amount: number,
+    db?: Pick<Prisma.TransactionClient, 'systemSetting'>,
   ): Promise<PaypingVerifyResult> {
-    const token = await this.getApiToken();
+    const token = await this.getApiToken(db);
     if (!token) {
       return {
         success: false,
@@ -141,7 +164,8 @@ export class PaypingService {
     if (
       !paymentRefId?.trim() ||
       !paymentCode?.trim() ||
-      !/^\d+$/.test(paymentRefId)
+      !/^\d+$/.test(paymentRefId) ||
+      !Number.isSafeInteger(Number(paymentRefId))
     ) {
       return {
         success: false,
@@ -168,6 +192,14 @@ export class PaypingService {
         },
       );
 
+      if (response.status !== 200) {
+        return {
+          success: false,
+          errorMessage:
+            'درگاه هنوز نتیجه نهایی تأیید پرداخت را اعلام نکرده است.',
+        };
+      }
+
       return {
         success: true,
         amount: response.data?.amount,
@@ -188,11 +220,41 @@ export class PaypingService {
     }
   }
 
+  async getPaymentReport(
+    paymentCode: string,
+    db?: Pick<Prisma.TransactionClient, 'systemSetting'>,
+  ): Promise<PaypingPaymentReport | null> {
+    const token = await this.getApiToken(db);
+    if (!token) return null;
+
+    try {
+      const { data } = await axios.get<PaypingPaymentReport>(
+        `${this.baseUrl}/v3/report/${encodeURIComponent(paymentCode)}`,
+        {
+          headers: {
+            Authorization: `Bearer ${token}`,
+            Accept: 'application/json',
+          },
+          timeout: 15000,
+        },
+      );
+      return data ?? null;
+    } catch (error) {
+      const message = this.extractErrorMessage(
+        error,
+        'خطا در استعلام تسویه از پی‌پینگ',
+      );
+      this.logger.warn(`PayPing report failed: ${message}`);
+      return null;
+    }
+  }
+
   async reversePayment(
     paymentRefId: string,
     paymentCode: string,
+    db?: Pick<Prisma.TransactionClient, 'systemSetting'>,
   ): Promise<PaypingReverseResult> {
-    const token = await this.getApiToken();
+    const token = await this.getApiToken(db);
     if (!token) {
       return {
         success: false,

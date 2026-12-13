@@ -387,6 +387,17 @@ export class OutboxService implements OnModuleInit, OnModuleDestroy {
       : new Error('HTTP submission batch push failed on all URLs');
   }
 
+  private submissionPayload(event: {
+    payload: Prisma.JsonValue;
+    idempotencyKey: string;
+  }): FormSubmissionSyncPayload {
+    // Older Edge versions gave the outbox row and the wire payload different keys.
+    return {
+      ...(event.payload as unknown as FormSubmissionSyncPayload),
+      idempotencyKey: event.idempotencyKey,
+    };
+  }
+
   async flush() {
     if (this.publishing) return;
     this.publishing = true;
@@ -435,8 +446,8 @@ export class OutboxService implements OnModuleInit, OnModuleDestroy {
         );
         if (submissionEvents.length > 0) {
           try {
-            const payloads = submissionEvents.map(
-              (e) => e.payload as unknown as FormSubmissionSyncPayload,
+            const payloads = submissionEvents.map((e) =>
+              this.submissionPayload(e),
             );
             const { results } =
               await this.pushSubmissionsBatchViaHttp(payloads);
@@ -488,7 +499,10 @@ export class OutboxService implements OnModuleInit, OnModuleDestroy {
 
       for (const event of batch) {
         try {
-          const payload = event.payload as unknown as OutboxPayload;
+          const payload =
+            event.eventType === 'form.submission.sync'
+              ? this.submissionPayload(event)
+              : (event.payload as unknown as OutboxPayload);
 
           if (syncMode !== 'http' && this.channel) {
             // مسیر اصلی: AMQP

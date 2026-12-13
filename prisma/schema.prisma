@@ -311,6 +311,9 @@ model Payment {
   cardHashPan  String?
   errorMessage String?
   verifiedAt   DateTime?
+  settledAt    DateTime?
+  verificationAttempts Int @default(0)
+  nextVerificationAt DateTime?
   createdAt    DateTime       @default(now())
   updatedAt    DateTime       @updatedAt
 
@@ -319,5 +322,6 @@ model Payment {
   @@index([status])
   @@index([createdAt])
   @@index([edgeNodeId])
+  @@index([nextVerificationAt])
 }
 

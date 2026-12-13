@@ -1,14 +1,106 @@
-import { Injectable, Logger } from '@nestjs/common';
+import {
+  Injectable,
+  Logger,
+  OnModuleDestroy,
+  OnModuleInit,
+} from '@nestjs/common';
 import axios, { AxiosError } from 'axios';
-import { Prisma } from '@prisma/client';
+import { Payment, Prisma } from '@prisma/client';
 import { PrismaService } from '../../common/prisma/prisma.service';
+import { isMaster } from '../../config/role';
 import { webhookHeaders, webhookMethod } from './webhook-config';
 
+const PAYMENT_WEBHOOK_EVENT = 'form.payment.webhook';
+
+type WebhookPayment = Pick<
+  Payment,
+  | 'id'
+  | 'productId'
+  | 'amount'
+  | 'status'
+  | 'refId'
+  | 'verifiedAt'
+  | 'settledAt'
+>;
+
 @Injectable()
-export class WebhookService {
+export class WebhookService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(WebhookService.name);
+  private paymentTimer?: NodeJS.Timeout;
+  private sendingPayments = false;
 
   constructor(private readonly prisma: PrismaService) {}
+
+  onModuleInit() {
+    if (isMaster()) {
+      this.paymentTimer = setInterval(
+        () => void this.flushPaymentWebhooks(),
+        5000,
+      );
+    }
+  }
+
+  onModuleDestroy() {
+    clearInterval(this.paymentTimer);
+  }
+
+  async enqueuePaymentWebhook(
+    tx: Prisma.TransactionClient,
+    submissionId: string,
+  ) {
+    await tx.outboxEvent.createMany({
+      data: {
+        eventType: PAYMENT_WEBHOOK_EVENT,
+        idempotencyKey: `submission:${submissionId}:payment-webhook`,
+        payload: { submissionId },
+      },
+      skipDuplicates: true,
+    });
+  }
+
+  async flushPaymentWebhooks() {
+    if (this.sendingPayments) return;
+    this.sendingPayments = true;
+    try {
+      await this.prisma.$transaction(
+        async (tx) => {
+          // Keep the outbox row pending if the process exits during delivery.
+          const [event] = await tx.$queryRaw<
+            { id: string; payload: { submissionId: string } }[]
+          >`
+          SELECT "id", "payload" FROM "OutboxEvent"
+          WHERE "eventType" = ${PAYMENT_WEBHOOK_EVENT} AND "status" = 'PENDING'
+          ORDER BY "createdAt"
+          LIMIT 1 FOR UPDATE SKIP LOCKED
+        `;
+          if (!event) return;
+          const submission = await tx.formSubmission.findUnique({
+            where: { id: event.payload.submissionId },
+            include: { form: true, payment: true },
+          });
+          if (submission?.payment?.status === 'COMPLETED') {
+            await this.dispatch(
+              submission.form,
+              {
+                ...submission,
+                payload: submission.payload as Record<string, unknown>,
+              },
+              tx,
+            );
+          }
+          await tx.outboxEvent.update({
+            where: { id: event.id },
+            data: { status: 'SENT', attempts: { increment: 1 } },
+          });
+        },
+        { timeout: 240_000 },
+      );
+    } catch (error) {
+      this.logger.error('Failed to process payment webhook', error);
+    } finally {
+      this.sendingPayments = false;
+    }
+  }
 
   async dispatch(
     form: {
@@ -26,7 +118,12 @@ export class WebhookService {
       id: string;
       payload: Record<string, unknown>;
       createdAt: Date;
+      payment?: WebhookPayment | null;
     },
+    db: Pick<
+      Prisma.TransactionClient,
+      'formSubmission' | 'webhookInvocation'
+    > = this.prisma,
   ) {
     let webhookFailed = false;
     let lastError: string | null = null;
@@ -35,17 +132,7 @@ export class WebhookService {
     if (form.webhookUrl) {
       const maxRetries = 3;
       let success = false;
-      const webhookPayload = this.withoutUtmWhenDisabled(
-        submission.payload,
-        form.sendUtmToWebhook,
-      );
-      const data = {
-        formKey: form.key,
-        formTitle: form.title,
-        submissionId: submission.id,
-        payload: webhookPayload,
-        createdAt: submission.createdAt.toISOString(),
-      };
+      const data = this.webhookData(form, submission);
 
       while (attempts < maxRetries && !success) {
         attempts++;
@@ -56,7 +143,7 @@ export class WebhookService {
             form.webhookMethod,
             form.webhookHeaders,
           );
-          await this.recordInvocation(submission.id, attempts, result);
+          await this.recordInvocation(submission.id, attempts, result, db);
           success = true;
           this.logger.log(
             `Webhook sent successfully for submission ${submission.id} on attempt ${attempts}`,
@@ -68,7 +155,7 @@ export class WebhookService {
             err,
             form.webhookHeaders,
           );
-          await this.recordInvocation(submission.id, attempts, result);
+          await this.recordInvocation(submission.id, attempts, result, db);
           lastError = result.error;
           this.logger.error(
             `Webhook error for form ${form.key}, attempt ${attempts}: ${lastError}`,
@@ -88,7 +175,7 @@ export class WebhookService {
     }
 
     if (form.webhookUrl) {
-      await this.prisma.formSubmission
+      await db.formSubmission
         .update({
           where: { id: submission.id },
           data: {
@@ -125,11 +212,17 @@ export class WebhookService {
   async retryFailedWebhook(submissionId: string) {
     const submission = await this.prisma.formSubmission.findUnique({
       where: { id: submissionId },
-      include: { form: true },
+      include: { form: true, payment: true },
     });
 
     if (!submission || !submission.form.webhookUrl) {
       throw new Error('Submission or webhook config not found');
+    }
+    if (
+      (submission.form.paymentEnabled || submission.payment) &&
+      submission.payment?.status !== 'COMPLETED'
+    ) {
+      throw new Error('Payment has not completed');
     }
 
     await this.prisma.formSubmission.update({
@@ -137,16 +230,10 @@ export class WebhookService {
       data: { webhookStatus: 'PENDING', webhookAttempts: { increment: 1 } },
     });
 
-    const data = {
-      formKey: submission.form.key,
-      formTitle: submission.form.title,
-      submissionId: submission.id,
-      payload: this.withoutUtmWhenDisabled(
-        submission.payload as Record<string, unknown>,
-        submission.form.sendUtmToWebhook,
-      ),
-      createdAt: submission.createdAt.toISOString(),
-    };
+    const data = this.webhookData(submission.form, {
+      ...submission,
+      payload: submission.payload as Record<string, unknown>,
+    });
     const attempt = submission.webhookAttempts + 1;
 
     try {
@@ -176,6 +263,34 @@ export class WebhookService {
       });
       throw new Error(result.error || 'Webhook request failed');
     }
+  }
+
+  private webhookData(
+    form: Parameters<WebhookService['dispatch']>[0],
+    submission: Parameters<WebhookService['dispatch']>[1],
+  ) {
+    const payment = submission.payment;
+    return {
+      formKey: form.key,
+      formTitle: form.title,
+      submissionId: submission.id,
+      payload: this.withoutUtmWhenDisabled(
+        submission.payload,
+        form.sendUtmToWebhook,
+      ),
+      createdAt: submission.createdAt.toISOString(),
+      ...(payment?.status === 'COMPLETED' && {
+        payment: {
+          id: payment.id,
+          productId: payment.productId,
+          amount: payment.amount,
+          status: payment.status,
+          refId: payment.refId,
+          verifiedAt: payment.verifiedAt?.toISOString() ?? null,
+          settledAt: payment.settledAt?.toISOString() ?? null,
+        },
+      }),
+    };
   }
 
   private withoutUtmWhenDisabled(
@@ -293,8 +408,9 @@ export class WebhookService {
       error: string | null;
       durationMs: number | null;
     },
+    db: Pick<Prisma.TransactionClient, 'webhookInvocation'> = this.prisma,
   ) {
-    await this.prisma.webhookInvocation
+    await db.webhookInvocation
       .create({
         data: {
           submissionId,
@@ -322,7 +438,24 @@ export class WebhookService {
     let resolvedUrl = templateUrl;
     const payload = (data.payload || {}) as Record<string, unknown>;
 
-    for (const [key, val] of Object.entries(payload)) {
+    const payment = data.payment as ReturnType<
+      WebhookService['webhookData']
+    >['payment'];
+    const paymentFields = payment
+      ? {
+          payment_id: payment.id,
+          payment_product_id: payment.productId,
+          payment_amount: payment.amount,
+          payment_status: payment.status,
+          payment_ref_id: payment.refId,
+          payment_verified_at: payment.verifiedAt,
+          payment_settled_at: payment.settledAt,
+        }
+      : {};
+    for (const [key, val] of [
+      ...Object.entries(paymentFields),
+      ...Object.entries(payload),
+    ]) {
       const encodedVal = encodeURIComponent(String(val ?? ''));
       for (const pattern of [
         new RegExp(`\\$${key}\\$`, 'gi'),

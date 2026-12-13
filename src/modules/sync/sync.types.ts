@@ -63,5 +63,6 @@ export interface FormSubmissionSyncPayload {
     cardHashPan?: string | null;
     errorMessage?: string | null;
     verifiedAt?: string | null;
+    settledAt?: string | null;
   } | null;
 }

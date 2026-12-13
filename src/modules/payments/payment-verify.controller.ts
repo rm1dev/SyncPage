@@ -14,10 +14,7 @@ import { existsSync, readFileSync } from 'fs';
 import { isAbsolute, join } from 'path';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { formatJalaliDateTime } from '../../common/excel.util';
-import { isEdge } from '../../config/role';
-import { PaymentService } from './payment.service';
-import { PaypingService } from './payping.service';
-import { FormEngineService } from '../form-engine/form-engine.service';
+import { PaymentSettlementService } from './payment-settlement.service';
 
 @Controller()
 export class PaymentVerifyController {
@@ -25,9 +22,7 @@ export class PaymentVerifyController {
 
   constructor(
     private readonly prisma: PrismaService,
-    private readonly payments: PaymentService,
-    private readonly payping: PaypingService,
-    private readonly forms: FormEngineService,
+    private readonly settlement: PaymentSettlementService,
     private readonly config: ConfigService,
   ) {}
 
@@ -68,8 +63,6 @@ export class PaymentVerifyController {
     const refId = field('paymentRefId') || field('refId') || field('RefId');
     const paymentCode = field('paymentCode');
     const clientRefId = field('clientRefId') || field('ClientRefId');
-    const cardNumber = field('cardNumber');
-    const cardHashPan = field('cardHashPan');
     const statusValue = envelope.status ?? query.status;
     const status =
       typeof statusValue === 'string' || typeof statusValue === 'number'
@@ -87,123 +80,59 @@ export class PaymentVerifyController {
       form && clientRefId
         ? await this.prisma.payment.findFirst({
             where: { id: clientRefId, formId: form.id },
-            include: { form: true, product: true, submission: true },
+            include: { product: true },
           })
         : null;
 
-    let isSuccess = false;
-    let isReversed = false;
-    let errorMessage = '';
-    const productTitle = payment?.product?.title || 'محصول';
-    const amount = payment?.amount || 0;
-    let finalRefId = refId || payment?.refId || '';
-    let finalCardNumber = cardNumber || payment?.cardNumber || '';
-
+    let result = payment;
+    let callbackError = '';
     if (!payment) {
-      errorMessage = 'اطلاعات تراکنش یافت نشد یا معتبر نیست';
+      callbackError = 'اطلاعات تراکنش یافت نشد یا معتبر نیست';
     } else if (payment.status === 'COMPLETED') {
       if (
         (refId && payment.refId !== refId) ||
         (paymentCode && payment.payCode !== paymentCode)
       ) {
-        errorMessage = 'کد رهگیری با تراکنش تاییدشده مطابقت ندارد';
-      } else {
-        isSuccess = true;
-        finalRefId = payment.refId || '';
-        finalCardNumber = payment.cardNumber || '';
+        callbackError = 'کد رهگیری با تراکنش تاییدشده مطابقت ندارد';
       }
-    } else if (payment.status === 'REVERSED') {
-      isReversed = true;
-      errorMessage =
-        payment.errorMessage || 'وجه این تراکنش برگشت داده شده است';
-    } else if (!refId || !paymentCode || !/^\d+$/.test(refId)) {
-      errorMessage = 'اطلاعات بازگشتی پرداخت (کد پرداخت یا کد رهگیری) ناقص است';
-    } else if (payment.payCode !== paymentCode) {
-      errorMessage = 'کد پرداخت بازگشتی با سفارش ثبت‌شده مطابقت ندارد';
-    } else if (
-      !/^\d+$/.test(callbackAmount) ||
-      Number(callbackAmount) !== payment.amount
-    ) {
-      errorMessage = 'مبلغ بازگشتی با مبلغ سفارش مطابقت ندارد';
-    } else if (status !== '1') {
-      errorMessage = 'پرداخت در درگاه موفق نبوده است';
-    } else {
-      const verifyResult = await this.payping.verifyPayment(
-        refId,
-        paymentCode,
-        payment.amount,
-      );
-
-      if (verifyResult.success) {
-        const verifiedAmount = verifyResult.amount;
-        if (
-          verifyResult.clientRefId !== payment.id ||
-          String(verifyResult.paymentRefId) !== refId
-        ) {
-          errorMessage =
-            'شناسه سفارش یا کد رهگیری تاییدشده با اطلاعات تراکنش مطابقت ندارد';
-        } else if (
-          typeof verifiedAmount !== 'number' ||
-          !Number.isFinite(verifiedAmount)
-        ) {
-          errorMessage = 'مبلغ تاییدشده از درگاه دریافت نشد';
-        } else if (verifiedAmount !== payment.amount) {
-          this.logger.warn(
-            `Amount mismatch for payment ${payment.id}: expected ${payment.amount}, received ${verifiedAmount}. Initiating reverse...`,
-          );
-
-          // Mark as reversed only if the gateway confirms the refund.
-          const reverseResult = await this.payping.reversePayment(
-            refId,
-            paymentCode,
-          );
-          isReversed = reverseResult.success;
-          errorMessage = reverseResult.success
-            ? 'مبلغ پرداختی با سفارش مغایرت داشت و بازگشت وجه تایید شد.'
-            : 'مغایرت مبلغ پرداختی؛ بازگشت وجه تایید نشد. با پشتیبانی تماس بگیرید.';
-
-          await this.payments.updatePayment(payment.id, {
-            status: reverseResult.success ? 'REVERSED' : 'FAILED',
-            refId,
-            cardNumber: verifyResult.cardNumber || cardNumber,
-            cardHashPan: verifyResult.cardHashPan || cardHashPan,
-            errorMessage,
-          });
-        } else {
-          // پرداخت کاملاً موفق و تایید شده
-          isSuccess = true;
-          finalRefId = refId;
-          finalCardNumber = verifyResult.cardNumber || cardNumber;
-
-          await this.forms.handlePaymentSuccess(
-            payment.id,
-            refId,
-            finalCardNumber,
-            verifyResult.cardHashPan || cardHashPan,
-          );
-        }
+    } else if (payment.status !== 'REVERSED') {
+      if (!paymentCode || payment.payCode !== paymentCode) {
+        callbackError = 'کد پرداخت بازگشتی با سفارش ثبت‌شده مطابقت ندارد';
+      } else if (status !== '1' && status !== '0') {
+        callbackError = 'وضعیت بازگشتی پرداخت معتبر نیست';
+      } else if (
+        status === '1' &&
+        (!/^\d+$/.test(refId) || !Number.isSafeInteger(Number(refId)))
+      ) {
+        callbackError = 'کد رهگیری بازگشتی پرداخت معتبر نیست';
+      } else if (
+        (status === '1' || callbackAmount) &&
+        (!/^\d+$/.test(callbackAmount) ||
+          Number(callbackAmount) !== payment.amount)
+      ) {
+        callbackError = 'مبلغ بازگشتی با مبلغ سفارش مطابقت ندارد';
       } else {
-        errorMessage =
-          verifyResult.errorMessage || 'تراکنش توسط درگاه تایید نشد';
-        await this.payments.updatePayment(payment.id, {
-          status: 'FAILED',
-          refId,
-          cardNumber,
-          cardHashPan,
-          errorMessage,
-        });
+        const updated = await this.settlement.receiveCallback(
+          payment.id,
+          paymentCode,
+          status === '1' ? refId : null,
+        );
+        result = { ...updated, product: payment.product };
       }
     }
 
     const htmlContent = this.renderVerifyPage(slug, {
-      isSuccess,
-      isReversed,
-      productTitle,
-      amount,
-      refId: finalRefId,
-      cardNumber: finalCardNumber,
-      errorMessage,
-      date: new Date(),
+      isSuccess: !callbackError && result?.status === 'COMPLETED',
+      isReversed: !callbackError && result?.status === 'REVERSED',
+      isPending:
+        !callbackError &&
+        !!(result?.nextVerificationAt || result?.status === 'PENDING'),
+      productTitle: result?.product?.title || 'محصول',
+      amount: result?.amount ?? 0,
+      refId: result?.refId || '',
+      cardNumber: result?.cardNumber || '',
+      errorMessage: callbackError || result?.errorMessage || '',
+      date: result?.settledAt ?? new Date(),
     });
 
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
@@ -229,6 +158,7 @@ export class PaymentVerifyController {
     data: {
       isSuccess: boolean;
       isReversed: boolean;
+      isPending: boolean;
       productTitle: string;
       amount: number;
       refId: string;
@@ -277,6 +207,7 @@ export class PaymentVerifyController {
     data: {
       isSuccess: boolean;
       isReversed: boolean;
+      isPending: boolean;
       productTitle: string;
       amount: number;
       refId: string;
@@ -286,6 +217,15 @@ export class PaymentVerifyController {
     },
   ): string {
     const jalaliDateStr = formatJalaliDateTime(data.date);
+
+    if (data.isPending) {
+      return `
+<div class="sp-payment-result sp-payment-pending" style="direction: rtl; background: #fffbeb; border: 1px solid #f59e0b; border-radius: 12px; padding: 2rem; max-width: 580px; margin: 2rem auto;">
+  <h2>پرداخت در حال بررسی است</h2>
+  <p>نتیجهٔ نهایی تراکنش هنوز مشخص نشده است.</p>
+  ${data.refId ? `<p>کد رهگیری: ${this.escape(data.refId)}</p>` : ''}
+</div>`;
+    }
 
     if (data.isSuccess) {
       return `

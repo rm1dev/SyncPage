@@ -6,11 +6,17 @@ import { OutboxService } from './outbox.service';
 import { SyncConsumerController } from './sync-consumer.controller';
 import { SyncHttpController } from './sync-http.controller';
 import { SyncPullService } from './sync-pull.service';
+import { SubmissionSyncService } from './submission-sync.service';
 
 @Module({
   imports: [DeploymentModule, forwardRef(() => FormEngineModule)],
   controllers: [SyncConsumerController, SyncHttpController],
-  providers: [OutboxService, LandingApplyService, SyncPullService],
+  providers: [
+    OutboxService,
+    LandingApplyService,
+    SyncPullService,
+    SubmissionSyncService,
+  ],
   exports: [OutboxService, SyncPullService],
 })
 export class SyncModule {}

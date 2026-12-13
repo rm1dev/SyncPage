@@ -8,6 +8,7 @@ import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { isEdge, isMaster } from '../../config/role';
 import { OutboxService } from '../sync/outbox.service';
+import { enqueueSubmissionSync } from '../sync/submission-outbox';
 import { WebhookService } from './webhook.service';
 import { KavenegarService } from './kavenegar.service';
 import { CategoryService } from '../categories/category.service';
@@ -362,17 +363,7 @@ export class FormEngineService {
       });
 
       if (isEdge()) {
-        await tx.outboxEvent.create({
-          data: {
-            eventType: 'form.submission.sync',
-            idempotencyKey: `submission:${created.id}:v:1`,
-            payload: (await this.submissionSyncPayload(
-              created,
-              form.key,
-              edgeNodeId,
-            )) as unknown as Prisma.InputJsonValue,
-          },
-        });
+        await enqueueSubmissionSync(tx, created, form.key, edgeNodeId);
       }
 
       return created;
@@ -384,7 +375,7 @@ export class FormEngineService {
       form.otpTemplate || 'verify',
     );
 
-    if (!isEdge()) {
+    if (!isEdge() && !form.paymentEnabled) {
       void this.dispatchSubmission(form, submission);
     }
 
@@ -462,17 +453,7 @@ export class FormEngineService {
       });
 
       if (isEdge()) {
-        await tx.outboxEvent.create({
-          data: {
-            eventType: 'form.submission.sync',
-            idempotencyKey: `submission:${submission.id}:v:${submission.syncVersion}`,
-            payload: (await this.submissionSyncPayload(
-              submission,
-              form.key,
-              edgeNodeId,
-            )) as unknown as Prisma.InputJsonValue,
-          },
-        });
+        await enqueueSubmissionSync(tx, submission, form.key, edgeNodeId);
       }
 
       return { submission, wasVerified: true };
@@ -636,18 +617,13 @@ export class FormEngineService {
           });
 
           if (isEdge()) {
-            await tx.outboxEvent.create({
-              data: {
-                eventType: 'form.submission.sync',
-                idempotencyKey: `submission:${created.id}:v:1`,
-                payload: (await this.submissionSyncPayload(
-                  created,
-                  form.key,
-                  edgeNodeId,
-                  createdPayment,
-                )) as unknown as Prisma.InputJsonValue,
-              },
-            });
+            await enqueueSubmissionSync(
+              tx,
+              created,
+              form.key,
+              edgeNodeId,
+              createdPayment,
+            );
           }
 
           return { submission: created, payment: createdPayment };
@@ -717,17 +693,7 @@ export class FormEngineService {
         },
       });
       if (isEdge()) {
-        await tx.outboxEvent.create({
-          data: {
-            eventType: 'form.submission.sync',
-            idempotencyKey: `submission:${created.id}:v:1`,
-            payload: (await this.submissionSyncPayload(
-              created,
-              form.key,
-              edgeNodeId,
-            )) as unknown as Prisma.InputJsonValue,
-          },
-        });
+        await enqueueSubmissionSync(tx, created, form.key, edgeNodeId);
       }
       return created;
     });
@@ -778,81 +744,6 @@ export class FormEngineService {
     return (
       actual.length === expected.length && timingSafeEqual(actual, expected)
     );
-  }
-
-  private async submissionSyncPayload(
-    submission: {
-      id: string;
-      payload: Prisma.JsonValue;
-      createdAt: Date;
-      otpStatus: string | null;
-      syncVersion: number;
-      verifiedAt: Date | null;
-    },
-    formKey: string,
-    edgeNodeId: string | null,
-    payment?: {
-      id: string;
-      productId: string;
-      amount: number;
-      status: string;
-      payCode?: string | null;
-      refId?: string | null;
-      clientRefId?: string | null;
-      cardNumber?: string | null;
-      cardHashPan?: string | null;
-      errorMessage?: string | null;
-      verifiedAt?: Date | null;
-    } | null,
-  ) {
-    let paymentData: any = undefined;
-    if (payment) {
-      paymentData = {
-        id: payment.id,
-        productId: payment.productId,
-        amount: payment.amount,
-        status: payment.status,
-        payCode: payment.payCode || null,
-        refId: payment.refId || null,
-        clientRefId: payment.clientRefId || null,
-        cardNumber: payment.cardNumber || null,
-        cardHashPan: payment.cardHashPan || null,
-        errorMessage: payment.errorMessage || null,
-        verifiedAt: payment.verifiedAt?.toISOString() || null,
-      };
-    } else {
-      const p = await this.prisma.payment.findUnique({
-        where: { submissionId: submission.id },
-      });
-      if (p) {
-        paymentData = {
-          id: p.id,
-          productId: p.productId,
-          amount: p.amount,
-          status: p.status,
-          payCode: p.payCode || null,
-          refId: p.refId || null,
-          clientRefId: p.clientRefId || null,
-          cardNumber: p.cardNumber || null,
-          cardHashPan: p.cardHashPan || null,
-          errorMessage: p.errorMessage || null,
-          verifiedAt: p.verifiedAt?.toISOString() || null,
-        };
-      }
-    }
-
-    return {
-      idempotencyKey: `submission:${submission.id}:v:${submission.syncVersion}`,
-      submissionId: submission.id,
-      formKey,
-      edgeNodeId: edgeNodeId || undefined,
-      payload: submission.payload as Record<string, unknown>,
-      otpStatus: submission.otpStatus || 'NOT_REQUIRED',
-      syncVersion: submission.syncVersion,
-      createdAt: submission.createdAt.toISOString(),
-      verifiedAt: submission.verifiedAt?.toISOString() || null,
-      payment: paymentData,
-    };
   }
 
   private async dispatchSubmission(
@@ -1091,52 +982,5 @@ export class FormEngineService {
         payload: payload as unknown as Prisma.InputJsonValue,
       },
     });
-  }
-
-  async handlePaymentSuccess(
-    paymentId: string,
-    refId: string,
-    cardNumber?: string,
-    cardHashPan?: string,
-  ) {
-    const payment = await this.prisma.payment.findUnique({
-      where: { id: paymentId },
-      include: { form: true, submission: true, product: true },
-    });
-    if (!payment) return null;
-
-    const updated = await this.prisma.payment.update({
-      where: { id: payment.id },
-      data: {
-        status: 'COMPLETED',
-        refId,
-        cardNumber,
-        cardHashPan,
-        verifiedAt: new Date(),
-      },
-      include: { form: true, submission: true, product: true },
-    });
-
-    if (isEdge()) {
-      await this.prisma.outboxEvent.create({
-        data: {
-          eventType: 'form.submission.sync',
-          idempotencyKey: `submission:${payment.submissionId}:payment:${Date.now()}`,
-          payload: (await this.submissionSyncPayload(
-            payment.submission,
-            payment.form.key,
-            process.env.EDGE_NODE_ID || null,
-            updated,
-          )) as unknown as Prisma.InputJsonValue,
-        },
-      });
-    }
-
-    // پس از تایید موفق پرداخت، لید را به وب‌هوک و گوگل شیت ارسال می‌کنیم
-    if (!isEdge()) {
-      void this.dispatchSubmission(payment.form, payment.submission);
-    }
-
-    return updated;
   }
 }
