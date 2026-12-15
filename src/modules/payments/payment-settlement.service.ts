@@ -15,8 +15,7 @@ import {
   PaypingService,
 } from './payping.service';
 
-const RETRY_DELAY = 60 * 60 * 1000;
-const MAX_ATTEMPTS = 4;
+const RETRY_DELAYS_MS = [15_000, 30_000, 60_000, 120_000, 180_000, 300_000];
 
 type PaymentResult = Pick<Payment, 'status' | 'errorMessage'> &
   Partial<
@@ -50,28 +49,73 @@ export class PaymentSettlementService implements OnModuleInit, OnModuleDestroy {
 
   async receiveCallback(id: string, payCode: string, refId: string | null) {
     const now = Date.now();
-    // Persist the callback before making network requests so checks survive a restart.
-    await this.prisma.payment.updateMany({
-      where: {
-        id,
-        payCode,
-        status: { in: ['PENDING', 'FAILED'] },
-        verifiedAt: null,
-        OR: [
-          { verificationAttempts: 0, nextVerificationAt: null },
-          ...(refId ? [{ refId: null }] : []),
-        ],
-      },
-      data: refId
-        ? { refId, verificationAttempts: 0, nextVerificationAt: new Date(now) }
-        : {
-            errorMessage: 'پرداخت در درگاه موفق نبوده است.',
-            verificationAttempts: 1,
-            nextVerificationAt: new Date(now + RETRY_DELAY),
-          },
-    });
+    if (refId) {
+      // Persist the callback before making network requests so checks survive a restart.
+      await this.prisma.payment.updateMany({
+        where: {
+          id,
+          payCode,
+          status: { in: ['PENDING', 'FAILED'] },
+          verifiedAt: null,
+          OR: [
+            { verificationAttempts: 0, nextVerificationAt: null },
+            { refId: null },
+          ],
+        },
+        data: {
+          refId,
+          verificationAttempts: 0,
+          nextVerificationAt: new Date(now),
+        },
+      });
+      // Immediately reconcile legacy stuck payments that were verified before settlement fix.
+      await this.prisma.payment.updateMany({
+        where: {
+          id,
+          payCode,
+          status: 'PENDING',
+          verifiedAt: { not: null },
+        },
+        data: { nextVerificationAt: new Date(now) },
+      });
 
-    if (refId) await this.checkPayment(id);
+      await this.checkPayment(id);
+    } else {
+      await this.prisma.$transaction(async (tx) => {
+        const { count } = await tx.payment.updateMany({
+          where: {
+            id,
+            payCode,
+            status: 'PENDING',
+            verifiedAt: null,
+            refId: null,
+          },
+          data: {
+            status: 'FAILED',
+            errorMessage: 'پرداخت در درگاه موفق نبوده است.',
+            nextVerificationAt: null,
+          },
+        });
+        if (count > 0 && isEdge()) {
+          const updated = await tx.payment.findUniqueOrThrow({
+            where: { id },
+            include: { form: { select: { key: true } } },
+          });
+          const submission = await tx.formSubmission.update({
+            where: { id: updated.submissionId },
+            data: { syncVersion: { increment: 1 } },
+          });
+          await enqueueSubmissionSync(
+            tx,
+            submission,
+            updated.form.key,
+            process.env.EDGE_NODE_ID ?? null,
+            updated,
+          );
+        }
+      });
+    }
+
     return this.prisma.payment.findUniqueOrThrow({ where: { id } });
   }
 
@@ -135,18 +179,25 @@ export class PaymentSettlementService implements OnModuleInit, OnModuleDestroy {
           payment.payCode,
         );
         const verificationAttempts = payment.verificationAttempts + 1;
-        const awaitingSettlement =
-          result.status === 'PENDING' && Boolean(result.verifiedAt);
+        const nextVerificationAt = retry
+          ? this.nextRetryAt(verificationAttempts)
+          : null;
+        const exhausted =
+          result.status === 'PENDING' &&
+          !nextVerificationAt &&
+          !result.verifiedAt;
         const updated = await tx.payment.update({
           where: { id },
           data: {
             ...result,
+            ...(exhausted && {
+              status: 'FAILED',
+              errorMessage:
+                result.errorMessage ||
+                'تایید تراکنش از درگاه پرداخت انجام نشد.',
+            }),
             verificationAttempts,
-            nextVerificationAt:
-              retry &&
-              (awaitingSettlement || verificationAttempts < MAX_ATTEMPTS)
-                ? new Date(Date.now() + RETRY_DELAY)
-                : null,
+            nextVerificationAt,
           },
         });
 
@@ -175,27 +226,61 @@ export class PaymentSettlementService implements OnModuleInit, OnModuleDestroy {
     payment: Payment,
     payCode: string,
   ): Promise<PaymentResult> {
+    if (payment.verifiedAt) {
+      const report = await this.payping.getPaymentReport(payCode, tx);
+      const reportMatched =
+        report !== null && this.reportMatches(report, payment);
+      if (
+        reportMatched &&
+        report.paymentStatus === PaypingPaymentStatus.Reversed
+      ) {
+        return {
+          status: 'REVERSED',
+          refId: this.normalizeRefId(report.refId) ?? payment.refId,
+          verifiedAt: payment.verifiedAt,
+          cardNumber: payment.cardNumber ?? report.cardNo ?? null,
+          cardHashPan: payment.cardHashPan,
+          errorMessage: 'وجه پرداخت به خریدار برگشت داده شده است.',
+        };
+      }
+      return {
+        status: 'COMPLETED',
+        refId:
+          (reportMatched && this.normalizeRefId(report.refId)) || payment.refId,
+        verifiedAt: payment.verifiedAt,
+        settledAt: payment.settledAt ?? new Date(),
+        cardNumber:
+          payment.cardNumber ??
+          (reportMatched ? (report.cardNo ?? null) : null),
+        cardHashPan: payment.cardHashPan,
+        errorMessage: null,
+      };
+    }
+
     const initialReport = payment.refId
       ? null
       : await this.payping.getPaymentReport(payCode, tx);
     let refId = payment.refId;
+    const initialReportRef = initialReport
+      ? this.normalizeRefId(initialReport.refId)
+      : null;
     if (
       initialReport?.paymentStatus ===
         PaypingPaymentStatus.AwaitingVerification &&
       this.reportMatches(initialReport, payment) &&
-      /^\d+$/.test(initialReport.refId)
+      initialReportRef
     ) {
-      refId = initialReport.refId;
+      refId = initialReportRef;
     }
 
-    let verifiedAt = payment.verifiedAt;
-    let cardNumber = payment.cardNumber;
-    let cardHashPan = payment.cardHashPan;
+    const cardNumber = payment.cardNumber;
+    const cardHashPan = payment.cardHashPan;
     let verifyError: string | undefined;
-    const refToVerify = verifiedAt ? null : refId;
-    if (refToVerify) {
+    let verifyRetryable = false;
+
+    if (refId) {
       const verified = await this.payping.verifyPayment(
-        refToVerify,
+        refId,
         payCode,
         payment.amount,
         tx,
@@ -207,18 +292,17 @@ export class PaymentSettlementService implements OnModuleInit, OnModuleDestroy {
           typeof verified.amount !== 'number' ||
           !Number.isFinite(verified.amount)
         ) {
+          this.logger.warn(
+            `PayPing verify response mismatch for payment=${payment.id}: expected clientRefId=${payment.id}, refId=${refId}, got clientRefId=${verified.clientRefId}, paymentRefId=${verified.paymentRefId}, amount=${verified.amount}`,
+          );
           return {
             status: 'FAILED',
+            refId,
             errorMessage: 'اطلاعات تأییدشدهٔ درگاه با سفارش تطابق ندارد.',
-            retry: true,
           };
         }
         if (verified.amount !== payment.amount) {
-          const reverse = await this.payping.reversePayment(
-            refToVerify,
-            payCode,
-            tx,
-          );
+          const reverse = await this.payping.reversePayment(refId, payCode, tx);
           return {
             status: reverse.success ? 'REVERSED' : 'FAILED',
             refId,
@@ -227,87 +311,119 @@ export class PaymentSettlementService implements OnModuleInit, OnModuleDestroy {
               : 'مغایرت مبلغ پرداختی. بازگشت وجه تأیید نشد.',
           };
         }
-        verifiedAt = new Date();
-        cardNumber = verified.cardNumber ?? cardNumber;
-        cardHashPan = verified.cardHashPan ?? cardHashPan;
-      } else {
-        verifyError = verified.errorMessage;
+        const now = new Date();
+        return {
+          status: 'COMPLETED',
+          refId,
+          verifiedAt: now,
+          settledAt: now,
+          cardNumber: verified.cardNumber ?? cardNumber,
+          cardHashPan: verified.cardHashPan ?? cardHashPan,
+          errorMessage: null,
+        };
       }
+      verifyError = verified.errorMessage;
+      verifyRetryable = Boolean(verified.retryable);
     }
 
-    // A report also reconciles Verify requests that succeeded at PayPing but lost their response.
+    // Fallback reconciliation via report when verify failed/timed out/202-502 or refId was missing.
     const report =
-      !payment.refId && !refToVerify
+      !payment.refId && !refId
         ? initialReport
         : await this.payping.getPaymentReport(payCode, tx);
-    const checked = { refId, verifiedAt, cardNumber, cardHashPan };
-    if (!report || !this.reportMatches(report, { ...payment, refId })) {
-      return {
-        ...checked,
-        status: verifiedAt ? 'PENDING' : 'FAILED',
-        errorMessage:
-          verifyError || 'وضعیت تسویهٔ منطبق با سفارش از درگاه دریافت نشد.',
-        retry: true,
-      };
+    const checked = { refId, cardNumber, cardHashPan };
+
+    if (report && this.reportMatches(report, { ...payment, refId })) {
+      const reportRef = this.normalizeRefId(report.refId) ?? refId;
+      if (report.paymentStatus === PaypingPaymentStatus.Reversed) {
+        return {
+          ...checked,
+          status: 'REVERSED',
+          refId: reportRef,
+          errorMessage: 'وجه پرداخت به خریدار برگشت داده شده است.',
+        };
+      }
+      if (
+        (report.paymentStatus === PaypingPaymentStatus.Succeeded ||
+          report.paymentStatus === PaypingPaymentStatus.AwaitingSettlement) &&
+        reportRef
+      ) {
+        const now = new Date();
+        return {
+          ...checked,
+          status: 'COMPLETED',
+          refId: reportRef,
+          verifiedAt: now,
+          settledAt: now,
+          cardNumber: cardNumber ?? report.cardNo ?? null,
+          errorMessage: null,
+        };
+      }
+      if (
+        !verifyRetryable &&
+        (report.paymentStatus === PaypingPaymentStatus.Ready ||
+          report.paymentStatus === PaypingPaymentStatus.Failed)
+      ) {
+        return {
+          ...checked,
+          status: 'FAILED',
+          errorMessage: verifyError || 'پرداخت در گزارش درگاه موفق نیست.',
+        };
+      }
+    } else if (report) {
+      this.logger.warn(
+        `PayPing report mismatch for payment=${payment.id}: expected code=${payment.payCode}, clientRefId=${payment.id}, amount=${payment.amount * 10}, refId=${refId ?? 'null'}; got code=${report.code}, clientRefId=${report.clientRefId}, amount=${report.amount}, refId=${report.refId ?? 'null'}, status=${report.paymentStatus}`,
+      );
     }
 
-    const reportRef =
-      typeof report.refId === 'string' && /^\d+$/.test(report.refId)
-        ? report.refId
-        : null;
-    if (report.paymentStatus === PaypingPaymentStatus.Reversed) {
-      return {
-        ...checked,
-        status: 'REVERSED',
-        refId: reportRef ?? refId,
-        errorMessage: 'وجه پرداخت به خریدار برگشت داده شده است.',
-      };
-    }
-    if (report.paymentStatus === PaypingPaymentStatus.Succeeded && reportRef) {
-      const settledAt = new Date();
-      return {
-        ...checked,
-        status: 'COMPLETED',
-        refId: reportRef,
-        verifiedAt: verifiedAt ?? settledAt,
-        settledAt,
-        cardNumber: cardNumber ?? report.cardNo,
-        errorMessage: null,
-      };
-    }
-    if (
-      report.paymentStatus === PaypingPaymentStatus.AwaitingSettlement &&
-      reportRef
-    ) {
+    if (verifyRetryable) {
       return {
         ...checked,
         status: 'PENDING',
-        refId: reportRef,
-        verifiedAt: verifiedAt ?? new Date(),
-        cardNumber: cardNumber ?? report.cardNo,
-        errorMessage: null,
+        errorMessage:
+          verifyError ||
+          'درگاه هنوز نتیجه نهایی تأیید پرداخت را اعلام نکرده است.',
         retry: true,
       };
     }
-    const failed = [
-      PaypingPaymentStatus.Ready,
-      PaypingPaymentStatus.Failed,
-    ].includes(report.paymentStatus);
+
     return {
       ...checked,
-      status: failed ? 'FAILED' : 'PENDING',
-      errorMessage:
-        verifyError || (failed ? 'پرداخت در گزارش درگاه موفق نیست.' : null),
-      retry: true,
+      status: 'FAILED',
+      errorMessage: verifyError || 'تراکنش توسط درگاه تایید نشد.',
     };
   }
 
+  private nextRetryAt(verificationAttempts: number): Date | null {
+    const delay = RETRY_DELAYS_MS[verificationAttempts - 1];
+    return delay ? new Date(Date.now() + delay) : null;
+  }
+
+  private normalizeRefId(value: unknown): string | null {
+    if (typeof value === 'number') {
+      return Number.isSafeInteger(value) && value >= 0 ? String(value) : null;
+    }
+    if (typeof value === 'string') {
+      const trimmed = value.trim();
+      return /^\d+$/.test(trimmed) && Number.isSafeInteger(Number(trimmed))
+        ? trimmed
+        : null;
+    }
+    return null;
+  }
+
   private reportMatches(report: PaypingPaymentReport, payment: Payment) {
+    const rawReportRef =
+      report.refId === undefined || report.refId === null
+        ? ''
+        : String(report.refId).trim();
+    const reportRef = this.normalizeRefId(report.refId);
     return (
       report.code === payment.payCode &&
       report.clientRefId === payment.id &&
       report.amount === payment.amount * 10 &&
-      (!report.refId || !payment.refId || report.refId === payment.refId)
+      (!rawReportRef ||
+        (reportRef !== null && (!payment.refId || reportRef === payment.refId)))
     );
   }
 }

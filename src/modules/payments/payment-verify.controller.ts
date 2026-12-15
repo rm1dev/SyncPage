@@ -124,9 +124,7 @@ export class PaymentVerifyController {
     const htmlContent = this.renderVerifyPage(slug, {
       isSuccess: !callbackError && result?.status === 'COMPLETED',
       isReversed: !callbackError && result?.status === 'REVERSED',
-      isPending:
-        !callbackError &&
-        !!(result?.nextVerificationAt || result?.status === 'PENDING'),
+      isPending: !callbackError && result?.status === 'PENDING',
       productTitle: result?.product?.title || 'محصول',
       quantity: result?.quantity ?? 1,
       invoiceNumber: result?.invoiceNumber ?? null,
@@ -134,7 +132,7 @@ export class PaymentVerifyController {
       refId: result?.refId || '',
       cardNumber: result?.cardNumber || '',
       errorMessage: callbackError || result?.errorMessage || '',
-      date: result?.settledAt ?? new Date(),
+      date: result?.verifiedAt ?? result?.settledAt ?? new Date(),
     });
 
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
@@ -226,10 +224,32 @@ export class PaymentVerifyController {
 
     if (data.isPending) {
       return `
-<div class="sp-payment-result sp-payment-pending" style="direction: rtl; background: #fffbeb; border: 1px solid #f59e0b; border-radius: 12px; padding: 2rem; max-width: 580px; margin: 2rem auto;">
-  <h2>پرداخت در حال بررسی است</h2>
-  <p>نتیجهٔ نهایی تراکنش هنوز مشخص نشده است.</p>
-  ${data.refId ? `<p>کد رهگیری: ${this.escape(data.refId)}</p>` : ''}
+<div class="sp-payment-result sp-payment-pending" style="font-family: inherit; direction: rtl; text-align: right; background: #fffbeb; border: 1px solid #f59e0b; border-radius: 12px; padding: 2rem; max-width: 580px; margin: 2rem auto; box-shadow: 0 10px 25px -5px rgba(245, 158, 11, 0.1);">
+  <div style="text-align: center; margin-bottom: 1.5rem;">
+    <div style="width: 64px; height: 64px; background: #f59e0b; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; margin-bottom: 1rem;">
+      <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2.5"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/></svg>
+    </div>
+    <h2 style="color: #92400e; margin: 0 0 0.5rem 0; font-size: 1.5rem; font-weight: 700;">پرداخت در حال بررسی است</h2>
+    <p style="color: #b45309; margin: 0; font-size: 0.95rem; line-height: 1.5;">نتیجهٔ نهایی تراکنش هنوز مشخص نشده است.</p>
+  </div>
+
+  ${
+    data.refId
+      ? `
+  <div style="background: #ffffff; border-radius: 8px; border: 1px solid #fde68a; padding: 1.25rem; margin-bottom: 1.5rem;">
+    <div style="display: flex; justify-content: space-between; padding: 0.4rem 0;">
+      <span style="color: #6b7280; font-size: 0.9rem;">کد رهگیری:</span>
+      <code style="color: #1f2937; font-weight: 700; font-family: monospace;">${this.escape(data.refId)}</code>
+    </div>
+  </div>`
+      : ''
+  }
+
+  <div style="text-align: center;">
+    <a href="/${encodeURIComponent(slug)}/" style="display: inline-block; background: #f59e0b; color: #ffffff; text-decoration: none; padding: 0.75rem 2rem; border-radius: 8px; font-weight: 600; font-size: 0.95rem;">
+      بازگشت به صفحه اصلی
+    </a>
+  </div>
 </div>`;
     }
 

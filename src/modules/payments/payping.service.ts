@@ -15,6 +15,8 @@ export interface CreatePaypingPaymentDto {
 
 export interface PaypingVerifyResult {
   success: boolean;
+  alreadyVerified?: boolean;
+  retryable?: boolean;
   amount?: number;
   clientRefId?: string;
   paymentRefId?: number;
@@ -42,9 +44,9 @@ export interface PaypingPaymentReport {
   code: string;
   amount: number; // The report API returns rials.
   clientRefId: string;
-  refId: string;
+  refId?: string | number | null;
   paymentStatus: PaypingPaymentStatus;
-  cardNo?: string;
+  cardNo?: string | null;
 }
 
 @Injectable()
@@ -125,8 +127,9 @@ export class PaypingService {
         },
       );
 
-      const code: unknown = response.data?.paymentCode;
-      const paymentUrl: unknown = response.data?.url;
+      const payload = this.asRecord(response.data);
+      const code: unknown = payload?.paymentCode;
+      const paymentUrl: unknown = payload?.url;
       if (
         typeof code !== 'string' ||
         !code.trim() ||
@@ -193,8 +196,12 @@ export class PaypingService {
       );
 
       if (response.status !== 200) {
+        this.logger.warn(
+          `PayPing verify returned non-200 status=${response.status} for paymentRefId=${paymentRefId}, paymentCode=${paymentCode}`,
+        );
         return {
           success: false,
+          retryable: true,
           errorMessage:
             'درگاه هنوز نتیجه نهایی تأیید پرداخت را اعلام نکرده است.',
         };
@@ -202,19 +209,47 @@ export class PaypingService {
 
       return {
         success: true,
-        amount: response.data?.amount,
-        clientRefId: response.data?.clientRefId,
-        paymentRefId: response.data?.paymentRefId,
-        cardNumber: response.data?.cardNumber,
-        cardHashPan: response.data?.cardHashPan,
+        ...this.extractVerifyPayload(response.data),
       };
     } catch (err) {
+      if (axios.isAxiosError(err) && err.response?.status === 409) {
+        const conflictData = this.asRecord(err.response.data);
+        const metaData = this.asRecord(conflictData?.metaData);
+        if (Number(metaData?.code) === 110) {
+          const parsed = this.extractVerifyPayload(metaData?.message);
+          if (
+            parsed.clientRefId !== undefined &&
+            parsed.paymentRefId !== undefined &&
+            parsed.amount !== undefined
+          ) {
+            this.logger.log(
+              `PayPing payment already verified (409/110) for paymentRefId=${paymentRefId}, paymentCode=${paymentCode}`,
+            );
+            return {
+              success: true,
+              alreadyVerified: true,
+              ...parsed,
+            };
+          }
+        }
+      }
+
+      const httpStatus = axios.isAxiosError(err)
+        ? err.response?.status
+        : undefined;
+      const retryable =
+        axios.isAxiosError(err) &&
+        (!httpStatus ||
+          httpStatus === 408 ||
+          httpStatus === 429 ||
+          httpStatus >= 500);
       const msg = this.extractErrorMessage(err, 'تراکنش توسط درگاه تایید نشد');
       this.logger.warn(
-        `PayPing verify failed for paymentRefId=${paymentRefId}: ${msg}`,
+        `PayPing verify failed for paymentRefId=${paymentRefId}, paymentCode=${paymentCode}, status=${httpStatus ?? 'network'}: ${msg}`,
       );
       return {
         success: false,
+        retryable,
         errorMessage: msg,
       };
     }
@@ -240,11 +275,16 @@ export class PaypingService {
       );
       return data ?? null;
     } catch (error) {
+      const httpStatus = axios.isAxiosError(error)
+        ? error.response?.status
+        : undefined;
       const message = this.extractErrorMessage(
         error,
         'خطا در استعلام تسویه از پی‌پینگ',
       );
-      this.logger.warn(`PayPing report failed: ${message}`);
+      this.logger.warn(
+        `PayPing report failed for paymentCode=${paymentCode}, status=${httpStatus ?? 'network'}: ${message}`,
+      );
       return null;
     }
   }
@@ -292,6 +332,67 @@ export class PaypingService {
     }
   }
 
+  private asRecord(value: unknown): Record<string, unknown> | null {
+    if (typeof value === 'string') {
+      try {
+        value = JSON.parse(value) as unknown;
+      } catch {
+        return null;
+      }
+    }
+    if (value && typeof value === 'object' && !Array.isArray(value)) {
+      return value as Record<string, unknown>;
+    }
+    return null;
+  }
+
+  private extractVerifyPayload(
+    raw: unknown,
+  ): Pick<
+    PaypingVerifyResult,
+    'amount' | 'clientRefId' | 'paymentRefId' | 'cardNumber' | 'cardHashPan'
+  > {
+    const data = this.asRecord(raw);
+    if (!data) return {};
+
+    const pick = (camel: string, pascal: string): unknown =>
+      data[camel] ?? data[pascal];
+
+    const parseAmount = (val: unknown): number | undefined => {
+      if (typeof val === 'number' && Number.isFinite(val)) return val;
+      if (typeof val === 'string' && /^\d+$/.test(val.trim())) {
+        const num = Number(val.trim());
+        return Number.isFinite(num) ? num : undefined;
+      }
+      return undefined;
+    };
+
+    const parseRefId = (val: unknown): number | undefined => {
+      if (typeof val === 'number' && Number.isSafeInteger(val)) return val;
+      if (typeof val === 'string' && /^\d+$/.test(val.trim())) {
+        const num = Number(val.trim());
+        return Number.isSafeInteger(num) ? num : undefined;
+      }
+      return undefined;
+    };
+
+    const parseText = (val: unknown): string | undefined => {
+      if (typeof val === 'string') {
+        const trimmed = val.trim();
+        return trimmed ? trimmed : undefined;
+      }
+      return undefined;
+    };
+
+    return {
+      amount: parseAmount(pick('amount', 'Amount')),
+      clientRefId: parseText(pick('clientRefId', 'ClientRefId')),
+      paymentRefId: parseRefId(pick('paymentRefId', 'PaymentRefId')),
+      cardNumber: parseText(pick('cardNumber', 'CardNumber')),
+      cardHashPan: parseText(pick('cardHashPan', 'CardHashPan')),
+    };
+  }
+
   private isPaypingPaymentUrl(value: string): boolean {
     try {
       const url = new URL(value);
@@ -306,7 +407,7 @@ export class PaypingService {
 
   private extractErrorMessage(err: unknown, fallback: string): string {
     if (axios.isAxiosError(err)) {
-      const data = err.response?.data;
+      const data: unknown = err.response?.data;
       if (typeof data === 'string') return data;
       if (data && typeof data === 'object') {
         const values = Object.values(data);
