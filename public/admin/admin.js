@@ -3432,78 +3432,501 @@ function initWebhookHistory() {
   if (!root) return;
 
   const endpoint = root.getAttribute('data-endpoint');
+  const exportBase =
+    root.getAttribute('data-export-base') ||
+    '/spadmin/developers/webhook-history/export/excel';
   const body = document.getElementById('webhook-history-body');
   const count = document.getElementById('webhook-history-count');
   const message = document.getElementById('webhook-history-message');
   const pagination = document.getElementById('webhook-history-pagination');
   const refreshButton = document.getElementById('webhook-history-refresh');
-  let page = 1;
-  const pageSize = 20;
+  const exportLink = document.getElementById('webhook-history-export');
+  const statusTabs = root.querySelector('.wh-status-tabs');
+  const formSelect = document.getElementById('webhook-filter-form');
+  const searchInput = document.getElementById('webhook-filter-search');
+  const pageSizeSelect = document.getElementById('webhook-page-size');
 
-  const formatDate = (value) =>
-    new Intl.DateTimeFormat('fa-IR', {
-      dateStyle: 'short',
-      timeStyle: 'medium',
-    }).format(new Date(value));
-  const jsonBlock = (value) =>
-    value
-      ? `<pre>${escapeHtml(typeof value === 'string' ? value : JSON.stringify(value, null, 2))}</pre>`
+  const statTotal = document.getElementById('wh-stat-total');
+  const statSuccess = document.getElementById('wh-stat-success');
+  const statFailed = document.getElementById('wh-stat-failed');
+  const statRate = document.getElementById('wh-stat-rate');
+  const statLatency = document.getElementById('wh-stat-latency');
+
+  let page = 1;
+  let pageSize = Number(pageSizeSelect?.value || 20) || 20;
+  let status = '';
+  let formId = '';
+  let q = '';
+  let searchTimer = null;
+  const expandedIds = new Set();
+  const itemsById = new Map();
+
+  const escapeText = (value) =>
+    String(value === null || value === undefined ? '' : value)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+
+  const copyText = async (text, toastMsg = 'کپی شد') => {
+    const str = String(text ?? '');
+    if (!str) return;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(str);
+      } else {
+        throw new Error('Clipboard API unavailable');
+      }
+    } catch {
+      const ta = document.createElement('textarea');
+      ta.value = str;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+    }
+    showToast(toastMsg, 'success');
+  };
+
+  const formatJalaliTime = (value) => {
+    try {
+      return new Intl.DateTimeFormat('fa-IR', {
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+      }).format(new Date(value));
+    } catch {
+      return String(value || '');
+    }
+  };
+
+  const parsePrettyBody = (raw) => {
+    if (raw === null || raw === undefined || raw === '') {
+      return { isJson: false, formatted: '', parsed: null };
+    }
+    if (typeof raw === 'object') {
+      return {
+        isJson: true,
+        formatted: JSON.stringify(raw, null, 2),
+        parsed: raw,
+      };
+    }
+    const text = String(raw);
+    const trimmed = text.trim();
+    if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (parsed && typeof parsed === 'object') {
+          return {
+            isJson: true,
+            formatted: JSON.stringify(parsed, null, 2),
+            parsed,
+          };
+        }
+      } catch {
+        // Fallback to plain text rendering.
+      }
+    }
+    return { isJson: false, formatted: text, parsed: null };
+  };
+
+  const highlightJsonHtml = (prettyStr) => {
+    const tokenRe =
+      /("(?:\\u[a-fA-F0-9]{4}|\\[^u]|[^\\"])*"(?:\s*:)?|\b(?:true|false|null)\b|-?\d+(?:\.\d*)?(?:[eE][+-]?\d+)?)/g;
+    let out = '';
+    let lastIndex = 0;
+    let match;
+    while ((match = tokenRe.exec(prettyStr)) !== null) {
+      if (match.index > lastIndex) {
+        out += escapeText(prettyStr.slice(lastIndex, match.index));
+      }
+      const token = match[0];
+      if (token.startsWith('"')) {
+        if (/:\s*$/.test(token)) {
+          const quoteEnd = token.lastIndexOf('"') + 1;
+          out += `<span class="wh-json-key">${escapeText(token.slice(0, quoteEnd))}</span>${escapeText(token.slice(quoteEnd))}`;
+        } else {
+          out += `<span class="wh-json-str">${escapeText(token)}</span>`;
+        }
+      } else {
+        let cls = 'wh-json-num';
+        if (token === 'true' || token === 'false') cls = 'wh-json-bool';
+        else if (token === 'null') cls = 'wh-json-null';
+        out += `<span class="${cls}">${escapeText(token)}</span>`;
+      }
+      lastIndex = tokenRe.lastIndex;
+    }
+    if (lastIndex < prettyStr.length) {
+      out += escapeText(prettyStr.slice(lastIndex));
+    }
+    return out;
+  };
+
+  const collectTextMessages = (node, bag, depth = 0) => {
+    if (depth > 4 || bag.length >= 3 || node === null || node === undefined) {
+      return;
+    }
+    if (typeof node === 'string' && node.trim()) {
+      bag.push(node.trim());
+      return;
+    }
+    if (Array.isArray(node)) {
+      for (const entry of node) collectTextMessages(entry, bag, depth + 1);
+      return;
+    }
+    if (typeof node === 'object') {
+      for (const val of Object.values(node)) {
+        collectTextMessages(val, bag, depth + 1);
+      }
+    }
+  };
+
+  const extractPreview = (item) => {
+    if (item.responseBody) {
+      const parsedInfo = parsePrettyBody(item.responseBody);
+      if (parsedInfo.isJson && parsedInfo.parsed) {
+        const obj = parsedInfo.parsed;
+        if (!item.success && !Array.isArray(obj)) {
+          const msgs = [];
+          if (obj.errors) collectTextMessages(obj.errors, msgs);
+          else if (obj.message) collectTextMessages(obj.message, msgs);
+          else if (obj.detail) collectTextMessages(obj.detail, msgs);
+          else if (obj.error) collectTextMessages(obj.error, msgs);
+          if (msgs.length > 0) {
+            return { text: msgs.join('، '), isError: true, isEmpty: false };
+          }
+        }
+        return {
+          text: JSON.stringify(parsedInfo.parsed),
+          isError: !item.success,
+          isEmpty: false,
+        };
+      }
+      const compact = String(item.responseBody).replace(/\s+/g, ' ').trim();
+      if (compact) {
+        return { text: compact, isError: !item.success, isEmpty: false };
+      }
+    }
+    if (item.error) {
+      return { text: item.error, isError: true, isEmpty: false };
+    }
+    return { text: 'بدون بدنه پاسخ', isError: false, isEmpty: true };
+  };
+
+  const buildFilterQuery = (includePaging = true) => {
+    const params = new URLSearchParams();
+    if (includePaging) {
+      params.set('page', String(page));
+      params.set('pageSize', String(pageSize));
+    }
+    if (status) params.set('status', status);
+    if (formId) params.set('formId', formId);
+    if (q) params.set('q', q);
+    return params.toString();
+  };
+
+  const syncExportHref = () => {
+    if (!exportLink) return;
+    const qs = buildFilterQuery(false);
+    exportLink.href = qs ? `${exportBase}?${qs}` : exportBase;
+  };
+
+  const renderStats = (stats, rows) => {
+    const total = stats?.total ?? 0;
+    const successCount = stats?.successCount ?? 0;
+    const failedCount = stats?.failedCount ?? 0;
+    if (statTotal) statTotal.textContent = total.toLocaleString('fa-IR');
+    if (statSuccess)
+      statSuccess.textContent = successCount.toLocaleString('fa-IR');
+    if (statFailed)
+      statFailed.textContent = failedCount.toLocaleString('fa-IR');
+    if (statRate) {
+      statRate.textContent =
+        total > 0
+          ? `نرخ موفقیت: ${Math.round((successCount / total) * 100).toLocaleString('fa-IR')}٪`
+          : 'نرخ موفقیت: —';
+    }
+    if (statLatency) {
+      const durations = rows
+        .map((r) => r.durationMs)
+        .filter((d) => typeof d === 'number' && Number.isFinite(d));
+      if (durations.length > 0) {
+        const avg = Math.round(
+          durations.reduce((acc, n) => acc + n, 0) / durations.length,
+        );
+        statLatency.textContent = `${avg.toLocaleString('fa-IR')} ms`;
+      } else {
+        statLatency.textContent = '—';
+      }
+    }
+  };
+
+  const methodClassName = (method) => {
+    const upper = String(method || 'POST').toUpperCase();
+    if (upper === 'GET') return 'method-get';
+    if (upper === 'PUT') return 'method-put';
+    return 'method-post';
+  };
+
+  const renderDetailRow = (item, isExpanded) => {
+    const method = String(item.requestMethod || 'POST').toUpperCase();
+    const bodyInfo = parsePrettyBody(item.responseBody);
+    const headerEntries =
+      item.responseHeaders &&
+      typeof item.responseHeaders === 'object' &&
+      !Array.isArray(item.responseHeaders)
+        ? Object.entries(item.responseHeaders)
+        : [];
+
+    const bodyPaneHtml = bodyInfo.formatted
+      ? `<pre class="wh-code-pre" dir="ltr">${
+          bodyInfo.isJson
+            ? highlightJsonHtml(bodyInfo.formatted)
+            : escapeText(bodyInfo.formatted)
+        }</pre>`
+      : '<div class="wh-empty-pane">بدنه‌ای از سرور مقصد دریافت نشد.</div>';
+
+    const headersPaneHtml =
+      headerEntries.length > 0
+        ? `<table class="wh-headers-table" dir="ltr"><tbody>${headerEntries
+            .map(
+              ([k, v]) =>
+                `<tr><th>${escapeText(k)}</th><td>${escapeText(
+                  Array.isArray(v) ? v.join(', ') : String(v ?? ''),
+                )}</td></tr>`,
+            )
+            .join('')}</tbody></table>`
+        : '<div class="wh-empty-pane">هدری ثبت نشده است.</div>';
+
+    const paymentChips = item.payment
+      ? `<span class="wh-meta-chip">فاکتور: <strong>#${Number(item.payment.invoiceNumber).toLocaleString('fa-IR')}</strong></span>
+         <span class="wh-meta-chip">مبلغ: <strong>${Number(item.payment.amount || 0).toLocaleString('fa-IR')} تومان</strong></span>
+         ${
+           item.payment.refId
+             ? `<span class="wh-meta-chip">کد رهگیری: <code dir="ltr">${escapeText(item.payment.refId)}</code></span>`
+             : ''
+         }`
       : '';
+
+    const failedAction = !item.success
+      ? '<a class="wh-meta-action" href="/spadmin/failed-webhooks">مدیریت و تلاش مجدد وب‌هوک‌های ناموفق</a>'
+      : '';
+
+    const errorBanner = item.error
+      ? `<div class="wh-inspector-error">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+          <span>${escapeText(item.error)}</span>
+        </div>`
+      : '';
+
+    return `<tr class="wh-detail-row" data-wh-detail-for="${escapeText(item.id)}"${isExpanded ? '' : ' hidden'}>
+      <td colspan="6">
+        <div class="wh-inspector">
+          <div class="wh-inspector-url-bar">
+            <span class="wh-method-badge ${methodClassName(method)}">${escapeText(method)}</span>
+            <span class="wh-inspector-url-label">آدرس مقصد:</span>
+            <code class="wh-inspector-url-code" dir="ltr">${escapeText(item.requestUrl)}</code>
+            <button type="button" class="wh-copy-btn" data-wh-copy="url" data-wh-id="${escapeText(item.id)}">کپی آدرس</button>
+          </div>
+
+          <div class="wh-inspector-meta">
+            <span class="wh-meta-chip">
+              لید: <code dir="ltr">${escapeText(item.submissionId)}</code>
+              <button type="button" class="wh-copy-btn" data-wh-copy="submission" data-wh-id="${escapeText(item.id)}" style="padding: 0.12rem 0.45rem; font-size: 0.7rem;">کپی</button>
+            </span>
+            <span class="wh-meta-chip">تلاش: <strong>#${Number(item.attempt).toLocaleString('fa-IR')}</strong></span>
+            <span class="wh-meta-chip">نود: <strong>${escapeText(item.nodeTitle)}</strong></span>
+            <span class="wh-meta-chip">وضعیت HTTP: <strong>${item.responseStatus ? escapeText(item.responseStatus) : '—'}</strong></span>
+            <span class="wh-meta-chip">زمان پاسخ: <strong>${item.durationMs !== null && item.durationMs !== undefined ? `${Number(item.durationMs).toLocaleString('fa-IR')} ms` : '—'}</strong></span>
+            ${paymentChips}
+            ${failedAction}
+          </div>
+
+          ${errorBanner}
+
+          <div class="wh-inspector-grid">
+            <section class="wh-pane">
+              <div class="wh-pane-header">
+                <div class="wh-pane-title">
+                  <span>پاسخ سرور (Body)</span>
+                  <span class="wh-pane-badge">${bodyInfo.formatted ? (bodyInfo.isJson ? 'JSON' : 'TEXT') : 'EMPTY'}</span>
+                </div>
+                ${
+                  bodyInfo.formatted
+                    ? `<button type="button" class="wh-copy-btn" data-wh-copy="body" data-wh-id="${escapeText(item.id)}">کپی پاسخ</button>`
+                    : ''
+                }
+              </div>
+              <div class="wh-pane-body">${bodyPaneHtml}</div>
+            </section>
+
+            <section class="wh-pane">
+              <div class="wh-pane-header">
+                <div class="wh-pane-title">
+                  <span>هدرهای پاسخ (Headers)</span>
+                  <span class="wh-pane-badge">${headerEntries.length.toLocaleString('fa-IR')} هدر</span>
+                </div>
+                ${
+                  headerEntries.length > 0
+                    ? `<button type="button" class="wh-copy-btn" data-wh-copy="headers" data-wh-id="${escapeText(item.id)}">کپی هدرها</button>`
+                    : ''
+                }
+              </div>
+              <div class="wh-pane-body">${headersPaneHtml}</div>
+            </section>
+          </div>
+        </div>
+      </td>
+    </tr>`;
+  };
+
+  const renderRows = (rows) => {
+    itemsById.clear();
+    if (!rows.length) {
+      body.innerHTML =
+        '<tr><td colspan="6" style="text-align:center; color:var(--text-muted); padding:2.5rem;">هیچ فراخوانی وب‌هوکی با این فیلتر یافت نشد.</td></tr>';
+      return;
+    }
+
+    body.innerHTML = rows
+      .map((item) => {
+        itemsById.set(item.id, item);
+        const isExpanded = expandedIds.has(item.id);
+        const method = String(item.requestMethod || 'POST').toUpperCase();
+        const statusLabel = item.responseStatus
+          ? `HTTP ${item.responseStatus}`
+          : item.success
+            ? 'موفق'
+            : 'خطا';
+        const preview = extractPreview(item);
+        const previewClass = preview.isEmpty
+          ? 'is-empty'
+          : preview.isError
+            ? 'is-error'
+            : '';
+
+        const paymentTag = item.payment
+          ? `<span class="wh-payment-tag">فاکتور #${Number(item.payment.invoiceNumber).toLocaleString('fa-IR')}</span>`
+          : '';
+
+        const mainRow = `<tr class="wh-row ${isExpanded ? 'is-expanded' : ''}" data-wh-id="${escapeText(item.id)}">
+          <td>
+            <span class="wh-status-badge ${item.success ? 'is-success' : 'is-failed'}">
+              <span class="wh-status-dot"></span>
+              <span>${escapeText(statusLabel)}</span>
+            </span>
+          </td>
+          <td>
+            <div class="wh-form-cell">
+              <span class="wh-form-title" title="${escapeText(item.formTitle)}">${escapeText(item.formTitle)}</span>
+              <div class="wh-form-sub">
+                <span>تلاش ${Number(item.attempt).toLocaleString('fa-IR')}</span>
+                <span>·</span>
+                <span>${escapeText(item.nodeTitle)}</span>
+                ${paymentTag}
+              </div>
+            </div>
+          </td>
+          <td>
+            <div class="wh-url-cell">
+              <span class="wh-method-badge ${methodClassName(method)}">${escapeText(method)}</span>
+              <code class="wh-url-text" dir="ltr" title="${escapeText(item.requestUrl)}">${escapeText(item.requestUrl)}</code>
+              <button type="button" class="wh-icon-btn" title="کپی آدرس" aria-label="کپی آدرس" data-wh-copy="url" data-wh-id="${escapeText(item.id)}">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+              </button>
+            </div>
+          </td>
+          <td class="wh-cell-preview">
+            <span class="wh-preview-text ${previewClass}" title="${escapeText(preview.text)}">${escapeText(preview.text)}</span>
+          </td>
+          <td>
+            <div class="wh-time-cell">
+              <span class="wh-time-main">${escapeText(formatJalaliTime(item.createdAt))}</span>
+              <span class="wh-time-latency">${
+                item.durationMs !== null && item.durationMs !== undefined
+                  ? `${Number(item.durationMs).toLocaleString('fa-IR')} میلی‌ثانیه`
+                  : item.success
+                    ? 'ثبت‌شده'
+                    : 'بدون زمان پاسخ'
+              }</span>
+            </div>
+          </td>
+          <td class="wh-expand-cell">
+            <button type="button" class="wh-expand-btn" aria-expanded="${isExpanded ? 'true' : 'false'}" aria-label="نمایش جزئیات">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
+            </button>
+          </td>
+        </tr>`;
+
+        return mainRow + renderDetailRow(item, isExpanded);
+      })
+      .join('');
+  };
+
+  const renderPagination = (total, currentPage, totalPages) => {
+    if (!total) {
+      pagination.innerHTML = '';
+      return;
+    }
+    const pages = [];
+    const start = Math.max(1, currentPage - 2);
+    const end = Math.min(totalPages, currentPage + 2);
+    if (start > 1) {
+      pages.push(1);
+      if (start > 2) pages.push('...');
+    }
+    for (let i = start; i <= end; i += 1) pages.push(i);
+    if (end < totalPages) {
+      if (end < totalPages - 1) pages.push('...');
+      pages.push(totalPages);
+    }
+
+    const pageButtons = pages
+      .map((p) =>
+        p === '...'
+          ? '<span>…</span>'
+          : `<button type="button" data-page="${p}" class="${p === currentPage ? 'is-active' : ''}">${p.toLocaleString('fa-IR')}</button>`,
+      )
+      .join('');
+
+    pagination.innerHTML = `<button type="button" data-page="${currentPage - 1}" ${currentPage <= 1 ? 'disabled' : ''}>قبلی</button>
+      ${pageButtons}
+      <button type="button" data-page="${currentPage + 1}" ${currentPage >= totalPages ? 'disabled' : ''}>بعدی</button>
+      <span>صفحه ${currentPage.toLocaleString('fa-IR')} از ${totalPages.toLocaleString('fa-IR')}</span>`;
+  };
 
   async function load(nextPage = page) {
     page = nextPage;
+    syncExportHref();
     refreshButton.disabled = true;
     message.textContent = 'در حال بروزرسانی...';
     message.classList.remove('error');
     try {
-      const response = await fetch(
-        `${endpoint}?page=${page}&pageSize=${pageSize}`,
-        {
-          headers: { Accept: 'application/json' },
-        },
-      );
+      const qs = buildFilterQuery(true);
+      const response = await fetch(`${endpoint}?${qs}`, {
+        headers: { Accept: 'application/json' },
+      });
       if (!response.ok) throw new Error('دریافت تاریخچه وب‌هوک ناموفق بود');
       const data = await response.json();
       const rows = data.items || [];
-      count.textContent = `${data.pagination.total} مورد`;
-      message.textContent = rows.length
-        ? ''
-        : 'هنوز هیچ فراخوانی وب‌هوکی ثبت نشده است.';
-      body.innerHTML =
-        rows
-          .map((item) => {
-            const status = item.success ? 'موفق' : 'ناموفق';
-            const responseStatus = item.responseStatus
-              ? `HTTP ${item.responseStatus}`
-              : 'بدون پاسخ HTTP';
-            const responseDetails = [
-              `<strong>${escapeHtml(responseStatus)}</strong>`,
-              item.durationMs !== null
-                ? `<span>${escapeHtml(item.durationMs)} میلی‌ثانیه</span>`
-                : '',
-              item.error
-                ? `<span style="color: var(--color-danger)">${escapeHtml(item.error)}</span>`
-                : '',
-              item.responseBody ? jsonBlock(item.responseBody) : '',
-              item.responseHeaders
-                ? `<details><summary>هدرهای پاسخ</summary>${jsonBlock(item.responseHeaders)}</details>`
-                : '',
-            ].join('');
-            return `<tr>
-          <td style="white-space: nowrap;">${escapeHtml(formatDate(item.createdAt))}</td>
-          <td><strong>${escapeHtml(item.formTitle)}</strong><br><span style="color: var(--text-muted); font-size: .8rem;">تلاش ${escapeHtml(item.attempt)} · ${escapeHtml(item.nodeTitle)}</span></td>
-          <td><code dir="ltr" style="font-size: .76rem; overflow-wrap: anywhere;">${escapeHtml(item.requestUrl)}</code></td>
-          <td><span class="webhook-result ${item.success ? 'success' : 'failed'}">${status}</span></td>
-          <td><div class="webhook-response-detail">${responseDetails}</div></td>
-        </tr>`;
-          })
-          .join('') ||
-        '<tr><td colspan="5" style="text-align:center; color:var(--text-muted); padding:2rem;">داده‌ای وجود ندارد.</td></tr>';
+      const total = data.pagination?.total ?? 0;
+      const totalPages = data.pagination?.totalPages ?? 1;
 
-      const { totalPages, total } = data.pagination;
-      pagination.innerHTML = total
-        ? `<button type="button" data-page="${page - 1}" ${page <= 1 ? 'disabled' : ''}>قبلی</button><span>صفحه ${page} از ${totalPages}</span><button type="button" data-page="${page + 1}" ${page >= totalPages ? 'disabled' : ''}>بعدی</button>`
-        : '';
+      count.textContent = `${total.toLocaleString('fa-IR')} مورد`;
+      message.textContent = rows.length
+        ? 'برای مشاهده جزئیات کامل پاسخ و هدرها، روی هر ردیف کلیک کنید.'
+        : 'موردی مطابق فیلتر انتخابی یافت نشد.';
+
+      renderStats(data.stats, rows);
+      renderRows(rows);
+      renderPagination(total, page, totalPages);
     } catch (error) {
       message.textContent =
         error instanceof Error
@@ -3515,12 +3938,100 @@ function initWebhookHistory() {
     }
   }
 
-  refreshButton.addEventListener('click', () => load(page));
+  body.addEventListener('click', (event) => {
+    const copyBtn = event.target.closest('[data-wh-copy]');
+    if (copyBtn) {
+      event.stopPropagation();
+      const kind = copyBtn.getAttribute('data-wh-copy');
+      const id = copyBtn.getAttribute('data-wh-id');
+      const item = id ? itemsById.get(id) : null;
+      if (!item) return;
+
+      if (kind === 'url') {
+        void copyText(item.requestUrl, 'آدرس وب‌هوک کپی شد');
+      } else if (kind === 'submission') {
+        void copyText(item.submissionId, 'شناسه لید کپی شد');
+      } else if (kind === 'body') {
+        const formatted = parsePrettyBody(item.responseBody).formatted;
+        void copyText(formatted, 'بدنه پاسخ کپی شد');
+      } else if (kind === 'headers' && item.responseHeaders) {
+        void copyText(
+          JSON.stringify(item.responseHeaders, null, 2),
+          'هدرهای پاسخ کپی شد',
+        );
+      }
+      return;
+    }
+
+    if (event.target.closest('a')) return;
+
+    const row = event.target.closest('tr.wh-row[data-wh-id]');
+    if (!row) return;
+    const id = row.getAttribute('data-wh-id');
+    if (!id) return;
+
+    const detailRow = row.nextElementSibling;
+    const expandBtn = row.querySelector('.wh-expand-btn');
+    const shouldExpand = !expandedIds.has(id);
+
+    if (shouldExpand) {
+      expandedIds.add(id);
+    } else {
+      expandedIds.delete(id);
+    }
+
+    row.classList.toggle('is-expanded', shouldExpand);
+    if (expandBtn) {
+      expandBtn.setAttribute('aria-expanded', shouldExpand ? 'true' : 'false');
+    }
+    if (detailRow && detailRow.getAttribute('data-wh-detail-for') === id) {
+      detailRow.hidden = !shouldExpand;
+    }
+  });
+
+  if (statusTabs) {
+    statusTabs.addEventListener('click', (event) => {
+      const btn = event.target.closest('.wh-tab-btn');
+      if (!btn) return;
+      status = btn.getAttribute('data-status') || '';
+      statusTabs
+        .querySelectorAll('.wh-tab-btn')
+        .forEach((b) => b.classList.toggle('is-active', b === btn));
+      void load(1);
+    });
+  }
+
+  if (formSelect) {
+    formSelect.addEventListener('change', () => {
+      formId = formSelect.value || '';
+      void load(1);
+    });
+  }
+
+  if (pageSizeSelect) {
+    pageSizeSelect.addEventListener('change', () => {
+      pageSize = Number(pageSizeSelect.value || 20) || 20;
+      void load(1);
+    });
+  }
+
+  if (searchInput) {
+    searchInput.addEventListener('input', () => {
+      window.clearTimeout(searchTimer);
+      searchTimer = window.setTimeout(() => {
+        q = searchInput.value.trim();
+        void load(1);
+      }, 300);
+    });
+  }
+
+  refreshButton.addEventListener('click', () => void load(page));
   pagination.addEventListener('click', (event) => {
     const button = event.target.closest('button[data-page]');
-    if (button && !button.disabled) load(Number(button.dataset.page));
+    if (button && !button.disabled) void load(Number(button.dataset.page));
   });
-  load();
+
+  void load(1);
 }
 
 document.addEventListener('DOMContentLoaded', initWebhookHistory);

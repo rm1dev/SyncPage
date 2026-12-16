@@ -21,7 +21,10 @@ import { Request, Response } from 'express';
 import { existsSync, mkdirSync } from 'fs';
 import { join } from 'path';
 import { AdminTokenGuard } from '../../common/guards/admin-token.guard';
-import { FormEngineService } from '../form-engine/form-engine.service';
+import {
+  FormEngineService,
+  WebhookInvocationFilter,
+} from '../form-engine/form-engine.service';
 import {
   adminWebhookHeaders,
   safeForm,
@@ -1853,14 +1856,31 @@ export class AdminController {
     return res?.send(buffer);
   }
 
+  private parseWebhookFilter(
+    statusValue?: string,
+    formId?: string,
+    q?: string,
+  ): WebhookInvocationFilter {
+    return {
+      status:
+        statusValue === 'success' || statusValue === 'failed'
+          ? statusValue
+          : undefined,
+      formId: formId?.trim() || undefined,
+      q: q?.trim() || undefined,
+    };
+  }
+
   @Get('developers/webhook-history')
   @UseGuards(AdminTokenGuard)
   @Render('admin/webhook-history')
-  webhookHistoryPage() {
+  async webhookHistoryPage() {
+    const forms = await this.forms.list();
     return {
       layout: 'main',
       title: 'فراخوانی‌های وب‌هوک',
       active: 'webhook-history',
+      forms,
     };
   }
 
@@ -1869,13 +1889,21 @@ export class AdminController {
   async webhookInvocations(
     @Query('page') pageValue?: string,
     @Query('pageSize') pageSizeValue?: string,
+    @Query('status') statusValue?: string,
+    @Query('formId') formId?: string,
+    @Query('q') q?: string,
   ) {
     const page = Math.max(1, Number.parseInt(pageValue || '1', 10) || 1);
     const pageSize = Math.min(
       100,
       Math.max(10, Number.parseInt(pageSizeValue || '20', 10) || 20),
     );
-    const result = await this.forms.listWebhookInvocations(page, pageSize);
+    const filter = this.parseWebhookFilter(statusValue, formId, q);
+    const result = await this.forms.listWebhookInvocations(
+      page,
+      pageSize,
+      filter,
+    );
 
     return {
       ...result,
@@ -1890,18 +1918,39 @@ export class AdminController {
         error: item.error,
         durationMs: item.durationMs,
         createdAt: item.createdAt.toISOString(),
+        formId: item.submission.form.id,
         formTitle: item.submission.form.title,
         formKey: item.submission.form.key,
+        formSlug: item.submission.form.slug,
+        requestMethod: item.submission.form.webhookMethod || 'POST',
         submissionId: item.submissionId,
         nodeTitle: item.submission.edgeNode?.title || 'سرور Master (لوکال)',
+        payment: item.submission.payment
+          ? {
+              invoiceNumber: item.submission.payment.invoiceNumber,
+              amount: item.submission.payment.amount,
+              refId: item.submission.payment.refId,
+              status: item.submission.payment.status,
+            }
+          : null,
       })),
     };
   }
 
   @Get('developers/webhook-history/export/excel')
   @UseGuards(AdminTokenGuard)
-  async exportWebhookInvocationsExcel(@Res() res: Response) {
-    const result = await this.forms.listWebhookInvocations();
+  async exportWebhookInvocationsExcel(
+    @Res() res: Response,
+    @Query('status') statusValue?: string,
+    @Query('formId') formId?: string,
+    @Query('q') q?: string,
+  ) {
+    const filter = this.parseWebhookFilter(statusValue, formId, q);
+    const result = await this.forms.listWebhookInvocations(
+      undefined,
+      undefined,
+      filter,
+    );
 
     const columns = [
       { header: 'شناسه فراخوانی', key: 'id', width: 36 },

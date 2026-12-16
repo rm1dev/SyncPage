@@ -30,6 +30,12 @@ import {
 import { normalizeDigits } from './webhook-template';
 import { validateSync } from 'class-validator';
 
+export interface WebhookInvocationFilter {
+  status?: 'success' | 'failed';
+  formId?: string;
+  q?: string;
+}
+
 @Injectable()
 export class FormEngineService {
   constructor(
@@ -885,25 +891,84 @@ export class FormEngineService {
     }
   }
 
-  async listWebhookInvocations(page?: number, pageSize?: number) {
-    if (page !== undefined && pageSize !== undefined) {
-      const skip = (page - 1) * pageSize;
-      const [total, items] = await this.prisma.$transaction([
-        this.prisma.webhookInvocation.count(),
-        this.prisma.webhookInvocation.findMany({
-          include: {
-            submission: {
-              include: {
-                form: { select: { title: true, key: true } },
-                edgeNode: { select: { title: true } },
-              },
+  async listWebhookInvocations(
+    page?: number,
+    pageSize?: number,
+    filter: WebhookInvocationFilter = {},
+  ) {
+    const baseWhere: Prisma.WebhookInvocationWhereInput = {};
+    if (filter.formId) {
+      baseWhere.submission = { formId: filter.formId };
+    }
+    const search = filter.q?.trim();
+    if (search) {
+      baseWhere.OR = [
+        { requestUrl: { contains: search, mode: 'insensitive' } },
+        { responseBody: { contains: search, mode: 'insensitive' } },
+        { error: { contains: search, mode: 'insensitive' } },
+        { submissionId: { contains: search, mode: 'insensitive' } },
+        {
+          submission: {
+            form: { title: { contains: search, mode: 'insensitive' } },
+          },
+        },
+        {
+          submission: {
+            form: { key: { contains: search, mode: 'insensitive' } },
+          },
+        },
+      ];
+    }
+
+    const where: Prisma.WebhookInvocationWhereInput = { ...baseWhere };
+    if (filter.status === 'success') {
+      where.success = true;
+    } else if (filter.status === 'failed') {
+      where.success = false;
+    }
+
+    const include = {
+      submission: {
+        include: {
+          form: {
+            select: {
+              id: true,
+              title: true,
+              key: true,
+              slug: true,
+              webhookMethod: true,
             },
           },
-          orderBy: { createdAt: 'desc' },
-          skip,
-          take: pageSize,
-        }),
-      ]);
+          edgeNode: { select: { title: true } },
+          payment: {
+            select: {
+              invoiceNumber: true,
+              amount: true,
+              refId: true,
+              status: true,
+            },
+          },
+        },
+      },
+    } satisfies Prisma.WebhookInvocationInclude;
+
+    if (page !== undefined && pageSize !== undefined) {
+      const skip = (page - 1) * pageSize;
+      const [total, items, allTotal, successCount] =
+        await this.prisma.$transaction([
+          this.prisma.webhookInvocation.count({ where }),
+          this.prisma.webhookInvocation.findMany({
+            where,
+            include,
+            orderBy: { createdAt: 'desc' },
+            skip,
+            take: pageSize,
+          }),
+          this.prisma.webhookInvocation.count({ where: baseWhere }),
+          this.prisma.webhookInvocation.count({
+            where: { ...baseWhere, success: true },
+          }),
+        ]);
 
       return {
         items,
@@ -913,20 +978,25 @@ export class FormEngineService {
           total,
           totalPages: Math.max(1, Math.ceil(total / pageSize)),
         },
+        stats: {
+          total: allTotal,
+          successCount,
+          failedCount: Math.max(0, allTotal - successCount),
+        },
       };
     }
 
-    const items = await this.prisma.webhookInvocation.findMany({
-      include: {
-        submission: {
-          include: {
-            form: { select: { title: true, key: true } },
-            edgeNode: { select: { title: true } },
-          },
-        },
-      },
-      orderBy: { createdAt: 'desc' },
-    });
+    const [items, allTotal, successCount] = await this.prisma.$transaction([
+      this.prisma.webhookInvocation.findMany({
+        where,
+        include,
+        orderBy: { createdAt: 'desc' },
+      }),
+      this.prisma.webhookInvocation.count({ where: baseWhere }),
+      this.prisma.webhookInvocation.count({
+        where: { ...baseWhere, success: true },
+      }),
+    ]);
 
     return {
       items,
@@ -935,6 +1005,11 @@ export class FormEngineService {
         pageSize: items.length,
         total: items.length,
         totalPages: 1,
+      },
+      stats: {
+        total: allTotal,
+        successCount,
+        failedCount: Math.max(0, allTotal - successCount),
       },
     };
   }

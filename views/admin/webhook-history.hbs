@@ -1,42 +1,112 @@
-<div class="page-header-title">
-  <div style="display: flex; align-items: center; gap: 0.75rem;">
-    <button id="mobile-nav-toggle" class="mobile-nav-toggle" aria-label="Toggle Sidebar">
-      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
-    </button>
-    <h1>آخرین فراخوانی‌های وب‌هوک</h1>
+<header class="page-header">
+  <div class="page-header-title">
+    <div style="display: flex; align-items: center; gap: 0.75rem;">
+      <button id="mobile-nav-toggle" class="mobile-nav-toggle" aria-label="Toggle Sidebar">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+      </button>
+      <h1>فراخوانی‌های وب‌هوک</h1>
+    </div>
+    <span class="subtitle">بررسی لحظه‌ای درخواست‌ها، وضعیت HTTP، بدنه پاسخ و هدرهای سرور مقصد</span>
   </div>
-  <span class="subtitle">هر تلاش ارسال، وضعیت و پاسخ دریافتی از سرور مقصد</span>
-</div>
+
+  <div class="wh-header-actions">
+    <button id="webhook-history-refresh" type="button" class="btn btn-primary">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
+      <span>بروزرسانی</span>
+    </button>
+    <a id="webhook-history-export" href="/spadmin/developers/webhook-history/export/excel" class="btn btn-secondary wh-export-btn">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+      <span>خروجی اکسل</span>
+    </a>
+  </div>
 </header>
 
-<div class="content-wrapper webhook-history" data-endpoint="/spadmin/api/webhook-invocations">
-  <div class="section-header">
-    <span>تاریخچه فراخوانی‌ها</span>
-    <div class="webhook-history-actions" style="display: flex; align-items: center; gap: 0.5rem;">
-      <span id="webhook-history-count" class="status-pill">در حال دریافت...</span>
-      <button id="webhook-history-refresh" type="button" class="btn btn-primary">بروزرسانی</button>
-      <a href="/spadmin/developers/webhook-history/export/excel" class="btn btn-secondary" style="display: inline-flex; align-items: center; gap: 0.4rem; background: #059669; border-color: #059669; color: white; text-decoration: none; padding: 0.5rem 1rem; border-radius: 6px; font-size: 0.9rem;">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-        <span>خروجی اکسل</span>
-      </a>
+<section class="wh-stats-grid" aria-label="خلاصه وضعیت فراخوانی‌ها">
+  <div class="wh-stat-card wh-stat-total">
+    <span class="wh-stat-label">کل فراخوانی‌ها</span>
+    <strong class="wh-stat-value" id="wh-stat-total">—</strong>
+    <span class="wh-stat-meta">مطابق فیلتر فرم و جستجو</span>
+  </div>
+  <div class="wh-stat-card wh-stat-success">
+    <span class="wh-stat-label">ارسال موفق</span>
+    <strong class="wh-stat-value" id="wh-stat-success">—</strong>
+    <span class="wh-stat-meta" id="wh-stat-rate">نرخ موفقیت: —</span>
+  </div>
+  <div class="wh-stat-card wh-stat-failed">
+    <span class="wh-stat-label">ناموفق / خطا</span>
+    <strong class="wh-stat-value" id="wh-stat-failed">—</strong>
+    <span class="wh-stat-meta">نیازمند بررسی یا تلاش مجدد</span>
+  </div>
+  <div class="wh-stat-card wh-stat-latency">
+    <span class="wh-stat-label">میانگین زمان پاسخ</span>
+    <strong class="wh-stat-value" id="wh-stat-latency">—</strong>
+    <span class="wh-stat-meta">در رکوردهای صفحه فعلی</span>
+  </div>
+</section>
+
+<div class="content-wrapper webhook-history" data-endpoint="/spadmin/api/webhook-invocations" data-export-base="/spadmin/developers/webhook-history/export/excel">
+  <div class="wh-toolbar">
+    <div class="wh-status-tabs" role="group" aria-label="فیلتر وضعیت">
+      <button type="button" class="wh-tab-btn is-active" data-status="">همه</button>
+      <button type="button" class="wh-tab-btn" data-status="success">موفق</button>
+      <button type="button" class="wh-tab-btn" data-status="failed">ناموفق</button>
+    </div>
+
+    <div class="wh-filter-group">
+      <select id="webhook-filter-form" class="form-control wh-filter-select" aria-label="فیلتر بر اساس فرم">
+        <option value="">همه فرم‌ها</option>
+        {{#each forms}}
+          <option value="{{id}}">{{title}} ({{key}})</option>
+        {{/each}}
+      </select>
+    </div>
+
+    <div class="wh-search-wrap">
+      <svg class="wh-search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+      <input
+        type="search"
+        id="webhook-filter-search"
+        class="form-control wh-search-input"
+        placeholder="جستجو در آدرس، پاسخ سرور، خطا یا شناسه..."
+        aria-label="جستجو در فراخوانی‌های وب‌هوک"
+      />
+    </div>
+
+    <div class="wh-page-size-wrap">
+      <select id="webhook-page-size" class="form-control wh-filter-select wh-page-size-select" data-tom-select-off aria-label="تعداد در صفحه">
+        <option value="20" selected>۲۰ در صفحه</option>
+        <option value="50">۵۰ در صفحه</option>
+        <option value="100">۱۰۰ در صفحه</option>
+      </select>
     </div>
   </div>
-  <p id="webhook-history-message" class="webhook-history-message" aria-live="polite"></p>
-  <div class="table-responsive">
-    <table class="data-table">
+
+  <div class="wh-status-bar">
+    <p id="webhook-history-message" class="webhook-history-message" aria-live="polite"></p>
+    <span id="webhook-history-count" class="status-pill">در حال دریافت...</span>
+  </div>
+
+  <div class="table-responsive wh-table-wrap">
+    <table class="data-table wh-table">
       <thead>
         <tr>
-          <th>زمان</th>
-          <th>فرم / تلاش</th>
-          <th>مقصد</th>
-          <th>نتیجه</th>
-          <th>پاسخ سرور</th>
+          <th class="wh-col-status">وضعیت</th>
+          <th class="wh-col-form">فرم و منبع</th>
+          <th class="wh-col-url">مقصد (URL)</th>
+          <th class="wh-col-preview">خلاصه پاسخ</th>
+          <th class="wh-col-time">زمان و سرعت</th>
+          <th class="wh-col-expand" aria-label="جزئیات">جزئیات</th>
         </tr>
       </thead>
       <tbody id="webhook-history-body">
-        <tr><td colspan="5" style="text-align: center; color: var(--text-muted); padding: 2rem;">در حال دریافت اطلاعات...</td></tr>
+        <tr>
+          <td colspan="6" style="text-align: center; color: var(--text-muted); padding: 2.5rem;">
+            در حال دریافت اطلاعات...
+          </td>
+        </tr>
       </tbody>
     </table>
   </div>
+
   <nav id="webhook-history-pagination" class="webhook-history-pagination" aria-label="صفحه‌بندی فراخوانی‌های وب‌هوک"></nav>
 </div>
