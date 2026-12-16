@@ -34,8 +34,10 @@ describe('WebhookService', () => {
   let service: WebhookService;
   let recordedInvocations: Array<Record<string, unknown>>;
   let prismaMock: {
-    webhookInvocation: { create: jest.Mock };
+    $transaction: jest.Mock;
+    webhookInvocation: { create: jest.Mock; findFirst: jest.Mock };
     formSubmission: { findUnique: jest.Mock; update: jest.Mock };
+    outboxEvent: { findMany: jest.Mock; update: jest.Mock };
   };
 
   const baseForm = {
@@ -87,15 +89,21 @@ describe('WebhookService', () => {
     axiosMock.mockReset();
     recordedInvocations = [];
     prismaMock = {
+      $transaction: jest.fn(),
       webhookInvocation: {
         create: jest.fn().mockImplementation(({ data }) => {
           const payload = data as Record<string, unknown>;
           recordedInvocations.push(payload);
           return Promise.resolve(payload);
         }),
+        findFirst: jest.fn().mockResolvedValue(null),
       },
       formSubmission: {
         findUnique: jest.fn(),
+        update: jest.fn().mockResolvedValue({}),
+      },
+      outboxEvent: {
+        findMany: jest.fn().mockResolvedValue([]),
         update: jest.fn().mockResolvedValue({}),
       },
     };
@@ -288,5 +296,205 @@ describe('WebhookService', () => {
     expect(crossOriginHeaders.authorization).toBeUndefined();
     expect(crossOriginHeaders['x-user-token']).toBeUndefined();
     expect(crossOriginHeaders['user-agent']).toBe('SyncPage-Webhook/1.0');
+  });
+
+  it('commits payment webhook attempt 1 immediately outside DB transaction and processes concurrent events without head-of-line blocking', async () => {
+    const flushMicrotasks = async () => {
+      for (let i = 0; i < 20; i++) {
+        await Promise.resolve();
+      }
+    };
+    const pendingTimers: Array<() => void> = [];
+    jest.spyOn(global, 'setTimeout').mockImplementation((cb: () => void) => {
+      pendingTimers.push(cb);
+      return 0 as unknown as NodeJS.Timeout;
+    });
+
+    const eventA = {
+      id: 'evt-a',
+      payload: { submissionId: 'sub-a' },
+      attempts: 0,
+    };
+    const eventB = {
+      id: 'evt-b',
+      payload: { submissionId: 'sub-b' },
+      attempts: 0,
+    };
+
+    prismaMock.outboxEvent.findMany
+      .mockResolvedValueOnce([eventA])
+      .mockResolvedValueOnce([eventB]);
+
+    prismaMock.formSubmission.findUnique.mockImplementation(
+      ({ where }: { where: { id: string } }) =>
+        Promise.resolve({
+          ...baseSubmission,
+          id: where.id,
+          form: {
+            ...baseForm,
+            webhookUrl: 'https://crm.example.com/orders?invoice=$invoice_id$',
+          },
+        }),
+    );
+
+    const fail400: AxiosResponse = {
+      status: 400,
+      statusText: 'Bad Request',
+      data: { error: 'bad price' },
+      headers: { 'content-type': 'application/json' },
+      config: { headers: new AxiosHeaders() },
+    };
+    axiosMock
+      .mockRejectedValueOnce(
+        new AxiosError(
+          'Bad Request',
+          'ERR_BAD_REQUEST',
+          undefined,
+          undefined,
+          fail400,
+        ),
+      )
+      .mockResolvedValueOnce({
+        status: 200,
+        data: { ok: true, id: 'sub-b' },
+        headers: { 'content-type': 'application/json' },
+      })
+      .mockResolvedValueOnce({
+        status: 200,
+        data: { ok: true, id: 'sub-a' },
+        headers: { 'content-type': 'application/json' },
+      });
+
+    await service.flushPaymentWebhooks();
+    await flushMicrotasks();
+
+    // Attempt 1 for sub-a must already be committed while sub-a is sleeping before Attempt 2
+    expect(prismaMock.$transaction).not.toHaveBeenCalled();
+    expect(pendingTimers).toHaveLength(1);
+    expect(recordedInvocations).toHaveLength(1);
+    expect(recordedInvocations[0]).toMatchObject({
+      submissionId: 'sub-a',
+      attempt: 1,
+      success: false,
+      responseStatus: 400,
+    });
+    expect(prismaMock.outboxEvent.update).not.toHaveBeenCalled();
+
+    // A second flush tick dispatches evt-b concurrently without waiting for evt-a's 60s retry sleep
+    await service.flushPaymentWebhooks();
+    await flushMicrotasks();
+
+    expect(prismaMock.outboxEvent.findMany).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        where: expect.objectContaining({
+          id: { notIn: ['evt-a'] },
+        }) as Record<string, unknown>,
+      }),
+    );
+    expect(recordedInvocations).toHaveLength(2);
+    expect(recordedInvocations[1]).toMatchObject({
+      submissionId: 'sub-b',
+      attempt: 1,
+      success: true,
+      responseStatus: 200,
+    });
+    expect(prismaMock.outboxEvent.update).toHaveBeenCalledWith({
+      where: { id: 'evt-b' },
+      data: { status: 'SENT', attempts: { increment: 1 }, lastError: null },
+    });
+
+    // Release evt-a retry timer and verify Attempt 2 finishes and marks evt-a SENT
+    pendingTimers.shift()?.();
+    await flushMicrotasks();
+
+    expect(recordedInvocations).toHaveLength(3);
+    expect(recordedInvocations[2]).toMatchObject({
+      submissionId: 'sub-a',
+      attempt: 2,
+      success: true,
+      responseStatus: 200,
+    });
+    expect(prismaMock.outboxEvent.update).toHaveBeenCalledWith({
+      where: { id: 'evt-a' },
+      data: { status: 'SENT', attempts: { increment: 1 }, lastError: null },
+    });
+  });
+
+  it('skips duplicate payment webhook delivery when a successful invocation already exists', async () => {
+    prismaMock.outboxEvent.findMany.mockResolvedValueOnce([
+      { id: 'evt-dup', payload: { submissionId: 'sub-dup' }, attempts: 0 },
+    ]);
+    prismaMock.formSubmission.findUnique.mockResolvedValueOnce({
+      ...baseSubmission,
+      id: 'sub-dup',
+      form: {
+        ...baseForm,
+        webhookUrl: 'https://crm.example.com/orders',
+      },
+    });
+    prismaMock.webhookInvocation.findFirst.mockResolvedValueOnce({
+      id: 'inv-existing',
+    });
+
+    await service.flushPaymentWebhooks();
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+
+    expect(axiosMock).not.toHaveBeenCalled();
+    expect(prismaMock.outboxEvent.update).toHaveBeenCalledWith({
+      where: { id: 'evt-dup' },
+      data: { status: 'SENT', attempts: { increment: 1 }, lastError: null },
+    });
+  });
+
+  it('marks poison payment webhook outbox event as FAILED after max attempts', async () => {
+    prismaMock.outboxEvent.findMany.mockResolvedValueOnce([
+      {
+        id: 'evt-poison',
+        payload: { submissionId: 'sub-poison' },
+        attempts: 2,
+      },
+    ]);
+    prismaMock.formSubmission.findUnique.mockRejectedValueOnce(
+      new Error('DB read error'),
+    );
+
+    await service.flushPaymentWebhooks();
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+
+    expect(prismaMock.outboxEvent.update).toHaveBeenCalledWith({
+      where: { id: 'evt-poison' },
+      data: {
+        attempts: { increment: 1 },
+        lastError: 'DB read error',
+        status: 'FAILED',
+      },
+    });
+  });
+
+  it('strips NUL bytes from responseBody and responseHeaders', async () => {
+    axiosMock.mockResolvedValueOnce({
+      status: 200,
+      data: 'ok\0body',
+      headers: {
+        'content-type': 'application/json',
+        'x-meta': 'val\0with\0nul',
+      },
+    });
+
+    await service.dispatch(
+      {
+        ...baseForm,
+        webhookUrl: 'https://crm.example.com/orders',
+      },
+      baseSubmission,
+    );
+
+    expect(recordedInvocations).toHaveLength(1);
+    expect(recordedInvocations[0].responseBody).toBe('okbody');
+    expect(recordedInvocations[0].responseHeaders).toEqual({
+      'content-type': 'application/json',
+      'x-meta': 'valwithnul',
+    });
   });
 });

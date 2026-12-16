@@ -148,6 +148,7 @@ export class PaymentSettlementService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async checkPayment(id: string) {
+    let shouldFlushPaymentWebhook = false;
     await this.prisma.$transaction(
       async (tx) => {
         const [due] = await tx.$queryRaw<{ id: string }[]>`
@@ -215,10 +216,14 @@ export class PaymentSettlementService implements OnModuleInit, OnModuleDestroy {
           );
         } else if (updated.status === 'COMPLETED') {
           await this.webhook.enqueuePaymentWebhook(tx, updated.submissionId);
+          shouldFlushPaymentWebhook = true;
         }
       },
       { timeout: 65_000 },
     );
+    if (shouldFlushPaymentWebhook) {
+      this.webhook.triggerPaymentWebhookFlush();
+    }
   }
 
   private async checkGateway(

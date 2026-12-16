@@ -25,6 +25,8 @@ import {
 } from './webhook-template';
 
 const PAYMENT_WEBHOOK_EVENT = 'form.payment.webhook';
+const MAX_CONCURRENT_PAYMENT_WEBHOOKS = 5;
+const MAX_PAYMENT_OUTBOX_ATTEMPTS = 3;
 
 const NON_SECRET_HEADERS = new Set([
   'accept',
@@ -50,7 +52,8 @@ type WebhookPayment = WebhookPaymentContext;
 export class WebhookService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(WebhookService.name);
   private paymentTimer?: NodeJS.Timeout;
-  private sendingPayments = false;
+  private pollingPayments = false;
+  private readonly activePaymentEvents = new Set<string>();
 
   constructor(private readonly prisma: PrismaService) {}
 
@@ -65,6 +68,12 @@ export class WebhookService implements OnModuleInit, OnModuleDestroy {
 
   onModuleDestroy() {
     clearInterval(this.paymentTimer);
+  }
+
+  triggerPaymentWebhookFlush() {
+    if (isMaster()) {
+      void this.flushPaymentWebhooks();
+    }
   }
 
   async enqueuePaymentWebhook(
@@ -82,49 +91,128 @@ export class WebhookService implements OnModuleInit, OnModuleDestroy {
   }
 
   async flushPaymentWebhooks() {
-    if (this.sendingPayments) return;
-    this.sendingPayments = true;
+    if (this.pollingPayments) return;
+    const availableSlots =
+      MAX_CONCURRENT_PAYMENT_WEBHOOKS - this.activePaymentEvents.size;
+    if (availableSlots <= 0) return;
+
+    this.pollingPayments = true;
     try {
-      await this.prisma.$transaction(
-        async (tx) => {
-          // Keep the outbox row pending if the process exits during delivery.
-          const [event] = await tx.$queryRaw<
-            { id: string; payload: { submissionId: string } }[]
-          >`
-          SELECT "id", "payload" FROM "OutboxEvent"
-          WHERE "eventType" = ${PAYMENT_WEBHOOK_EVENT} AND "status" = 'PENDING'
-          ORDER BY "createdAt"
-          LIMIT 1 FOR UPDATE SKIP LOCKED
-        `;
-          if (!event) return;
-          const submission = await tx.formSubmission.findUnique({
-            where: { id: event.payload.submissionId },
-            include: {
-              form: true,
-              payment: { include: { product: true } },
-            },
-          });
-          if (submission?.payment?.status === 'COMPLETED') {
-            await this.dispatch(
-              submission.form,
-              {
-                ...submission,
-                payload: submission.payload as Record<string, unknown>,
-              },
-              tx,
-            );
-          }
-          await tx.outboxEvent.update({
-            where: { id: event.id },
-            data: { status: 'SENT', attempts: { increment: 1 } },
-          });
+      const events = await this.prisma.outboxEvent.findMany({
+        where: {
+          eventType: PAYMENT_WEBHOOK_EVENT,
+          status: 'PENDING',
+          ...(this.activePaymentEvents.size > 0
+            ? { id: { notIn: [...this.activePaymentEvents] } }
+            : {}),
         },
-        { timeout: 240_000 },
-      );
+        orderBy: { createdAt: 'asc' },
+        take: availableSlots,
+      });
+
+      for (const event of events) {
+        if (this.activePaymentEvents.has(event.id)) continue;
+        this.activePaymentEvents.add(event.id);
+        void this.processPaymentWebhookEvent(event);
+      }
     } catch (error) {
-      this.logger.error('Failed to process payment webhook', error);
+      this.logger.error('Failed to load payment webhook queue', error);
     } finally {
-      this.sendingPayments = false;
+      this.pollingPayments = false;
+    }
+  }
+
+  private async processPaymentWebhookEvent(event: {
+    id: string;
+    payload: Prisma.JsonValue;
+    attempts: number;
+  }) {
+    try {
+      const payloadObj =
+        event.payload &&
+        typeof event.payload === 'object' &&
+        !Array.isArray(event.payload)
+          ? (event.payload as { submissionId?: unknown })
+          : null;
+      const submissionId =
+        typeof payloadObj?.submissionId === 'string' &&
+        payloadObj.submissionId.trim()
+          ? payloadObj.submissionId.trim()
+          : null;
+
+      if (!submissionId) {
+        await this.prisma.outboxEvent.update({
+          where: { id: event.id },
+          data: {
+            status: 'FAILED',
+            attempts: { increment: 1 },
+            lastError: 'Missing submissionId in payment webhook outbox payload',
+          },
+        });
+        return;
+      }
+
+      const submission = await this.prisma.formSubmission.findUnique({
+        where: { id: submissionId },
+        include: {
+          form: true,
+          payment: { include: { product: true } },
+        },
+      });
+
+      if (submission?.payment?.status === 'COMPLETED') {
+        const alreadySent = submission.form.webhookUrl
+          ? await this.prisma.webhookInvocation.findFirst({
+              where: { submissionId, success: true },
+              select: { id: true },
+            })
+          : null;
+
+        if (!alreadySent) {
+          if (!submission.form.webhookUrl && !submission.form.googleSheetUrl) {
+            this.logger.log(
+              `Skipping payment webhook for submission ${submissionId}: form ${submission.form.key} has no webhookUrl or googleSheetUrl`,
+            );
+          } else {
+            await this.dispatch(submission.form, {
+              ...submission,
+              payload: submission.payload as Record<string, unknown>,
+            });
+          }
+        }
+      }
+
+      await this.prisma.outboxEvent.update({
+        where: { id: event.id },
+        data: { status: 'SENT', attempts: { increment: 1 }, lastError: null },
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.logger.error(
+        `Failed to process payment webhook outbox event ${event.id}: ${message}`,
+        error instanceof Error ? error.stack : undefined,
+      );
+      const nextAttempts = event.attempts + 1;
+      await this.prisma.outboxEvent
+        .update({
+          where: { id: event.id },
+          data: {
+            attempts: { increment: 1 },
+            lastError: message.slice(0, 1000),
+            ...(nextAttempts >= MAX_PAYMENT_OUTBOX_ATTEMPTS
+              ? { status: 'FAILED' }
+              : {}),
+          },
+        })
+        .catch((updateErr: unknown) => {
+          const updateMsg =
+            updateErr instanceof Error ? updateErr.message : String(updateErr);
+          this.logger.error(
+            `Failed to update payment webhook outbox event ${event.id}: ${updateMsg}`,
+          );
+        });
+    } finally {
+      this.activePaymentEvents.delete(event.id);
     }
   }
 
@@ -581,7 +669,8 @@ export class WebhookService implements OnModuleInit, OnModuleDestroy {
 
   private serializeBody(value: unknown) {
     if (value === undefined || value === null) return null;
-    const body = typeof value === 'string' ? value : JSON.stringify(value);
+    const raw = typeof value === 'string' ? value : JSON.stringify(value);
+    const body = raw.replace(/\0/g, '');
     return body.length > 10_000
       ? `${body.slice(0, 10_000)}\n[truncated]`
       : body;
@@ -608,7 +697,9 @@ export class WebhookService implements OnModuleInit, OnModuleDestroy {
       Object.entries((headers || {}) as Record<string, unknown>)
         .filter(([key]) => !hidden.has(key.toLowerCase()))
         .map(([key, value]) => {
-          const str = Array.isArray(value) ? value.join(', ') : String(value);
+          const str = (
+            Array.isArray(value) ? value.join(', ') : String(value)
+          ).replace(/\0/g, '');
           return [key, this.scrubSecrets(str, secretValues) ?? str];
         }),
     );

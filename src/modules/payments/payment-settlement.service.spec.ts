@@ -182,6 +182,7 @@ function createHarness(initialPayment: PaymentRecord) {
 
   const webhookMock = {
     enqueuePaymentWebhook: jest.fn().mockResolvedValue(undefined),
+    triggerPaymentWebhookFlush: jest.fn(),
   };
 
   const service = new PaymentSettlementService(
@@ -242,6 +243,7 @@ describe('PaymentSettlementService', () => {
     expect(result.nextVerificationAt).toBeNull();
     expect(getRow().errorMessage).toBeNull();
     expect(webhookMock.enqueuePaymentWebhook).toHaveBeenCalledTimes(1);
+    expect(webhookMock.triggerPaymentWebhookFlush).toHaveBeenCalledTimes(1);
   });
 
   it('enqueues submission sync outbox when payment completes on Edge', async () => {
@@ -266,6 +268,7 @@ describe('PaymentSettlementService', () => {
     expect(result.status).toBe(PaymentStatus.COMPLETED);
     expect(paypingMock.getPaymentReport).not.toHaveBeenCalled();
     expect(webhookMock.enqueuePaymentWebhook).not.toHaveBeenCalled();
+    expect(webhookMock.triggerPaymentWebhookFlush).not.toHaveBeenCalled();
     expect(outboxEvents).toHaveLength(1);
     expect(outboxEvents[0].eventType).toBe('form.submission.sync');
   });
@@ -294,6 +297,7 @@ describe('PaymentSettlementService', () => {
     expect(result.status).toBe(PaymentStatus.REVERSED);
     expect(result.nextVerificationAt).toBeNull();
     expect(webhookMock.enqueuePaymentWebhook).not.toHaveBeenCalled();
+    expect(webhookMock.triggerPaymentWebhookFlush).not.toHaveBeenCalled();
   });
 
   it('marks payment FAILED immediately on non-retryable verify rejection when report is not settled', async () => {
@@ -452,6 +456,9 @@ describe('PaymentSettlementService', () => {
     expect(healed.nextVerificationAt).toBeNull();
     expect(
       stuckHarness.webhookMock.enqueuePaymentWebhook,
+    ).toHaveBeenCalledTimes(1);
+    expect(
+      stuckHarness.webhookMock.triggerPaymentWebhookFlush,
     ).toHaveBeenCalledTimes(1);
 
     const reversedHarness = createHarness(

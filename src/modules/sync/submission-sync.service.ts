@@ -107,6 +107,7 @@ export class SubmissionSyncService {
         });
       }
 
+      let enqueuedPaymentWebhook = false;
       if (payment) {
         const paymentState = {
           status: payment.status,
@@ -141,14 +142,20 @@ export class SubmissionSyncService {
           existing?.payment?.status !== 'COMPLETED'
         ) {
           await this.webhook.enqueuePaymentWebhook(tx, submissionId);
+          enqueuedPaymentWebhook = true;
         }
       }
 
       return {
         duplicate: false,
+        enqueuedPaymentWebhook,
         form: !form.paymentEnabled && !payment && !existing ? form : undefined,
       };
     });
+
+    if (result.enqueuedPaymentWebhook) {
+      this.webhook.triggerPaymentWebhookFlush();
+    }
 
     if (result.form) {
       await this.webhook.dispatch(result.form, {
