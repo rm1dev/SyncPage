@@ -270,9 +270,12 @@ export class WebhookService implements OnModuleInit, OnModuleDestroy {
         } catch (err: unknown) {
           const result = this.failedWebhookResult(
             form.webhookUrl,
+            data,
             ctx,
             err,
+            form.webhookMethod,
             form.webhookHeaders,
+            form.webhookBodyTemplate,
           );
           await this.recordInvocation(submission.id, attempts, result, db);
           lastError = result.error;
@@ -376,9 +379,12 @@ export class WebhookService implements OnModuleInit, OnModuleDestroy {
     } catch (err: unknown) {
       const result = this.failedWebhookResult(
         submission.form.webhookUrl,
+        data,
         ctx,
         err,
+        submission.form.webhookMethod,
         submission.form.webhookHeaders,
+        submission.form.webhookBodyTemplate,
       );
       await this.recordInvocation(submissionId, attempt, result);
       await this.prisma.formSubmission.update({
@@ -450,12 +456,13 @@ export class WebhookService implements OnModuleInit, OnModuleDestroy {
     for (const [key, value] of Object.entries(custom))
       headers[key.toLowerCase()] = value;
     const resolvedUrl = renderWebhookUrl(templateUrl, ctx);
-    const bodyPayload =
-      method === 'GET'
-        ? undefined
-        : bodyTemplate?.trim()
-          ? renderWebhookBody(bodyTemplate, ctx, isJsonContentType(custom))
-          : JSON.stringify(data);
+    const bodyPayload = this.renderRequestBody(
+      data,
+      ctx,
+      custom,
+      configuredMethod,
+      bodyTemplate,
+    );
     const startedAt = Date.now();
     const response = await axios({
       method,
@@ -487,6 +494,7 @@ export class WebhookService implements OnModuleInit, OnModuleDestroy {
 
     return {
       requestUrl: this.safeUrl(resolvedUrl, secretValues),
+      requestBody: this.safeRequestBody(bodyPayload, secretValues),
       success: true,
       responseStatus: response.status,
       responseBody: this.scrubSecrets(
@@ -503,11 +511,39 @@ export class WebhookService implements OnModuleInit, OnModuleDestroy {
     };
   }
 
+  private renderRequestBody(
+    data: Record<string, unknown>,
+    ctx: WebhookTemplateContext,
+    customHeaders: Record<string, string>,
+    configuredMethod?: string,
+    bodyTemplate?: string | null,
+  ): string | undefined {
+    if (webhookMethod(configuredMethod) === 'GET') {
+      return undefined;
+    }
+    return bodyTemplate?.trim()
+      ? renderWebhookBody(bodyTemplate, ctx, isJsonContentType(customHeaders))
+      : JSON.stringify(data);
+  }
+
+  private safeRequestBody(
+    bodyPayload: string | undefined,
+    secretValues: string[],
+  ): string | null {
+    if (bodyPayload === undefined) {
+      return null;
+    }
+    return this.scrubSecrets(this.serializeBody(bodyPayload), secretValues);
+  }
+
   private failedWebhookResult(
     templateUrl: string,
+    data: Record<string, unknown>,
     ctx: WebhookTemplateContext,
     err: unknown,
+    configuredMethod?: string,
     configuredHeaders?: unknown,
+    bodyTemplate?: string | null,
   ) {
     const custom = this.safeCustomHeadersForError(configuredHeaders, ctx);
     const customHeaderNames = Object.keys(custom);
@@ -517,6 +553,19 @@ export class WebhookService implements OnModuleInit, OnModuleDestroy {
       resolvedUrl = renderWebhookUrl(templateUrl, ctx);
     } catch {
       resolvedUrl = templateUrl;
+    }
+    let requestBody: string | null = null;
+    try {
+      const rendered = this.renderRequestBody(
+        data,
+        ctx,
+        custom,
+        configuredMethod,
+        bodyTemplate,
+      );
+      requestBody = this.safeRequestBody(rendered, secretValues);
+    } catch {
+      requestBody = null;
     }
     const axiosError = axios.isAxiosError(err) ? (err as AxiosError) : null;
     const response = axiosError?.response;
@@ -528,6 +577,7 @@ export class WebhookService implements OnModuleInit, OnModuleDestroy {
         : 'Webhook request failed';
     return {
       requestUrl: this.safeUrl(resolvedUrl, secretValues),
+      requestBody,
       success: false,
       responseStatus: response?.status || null,
       responseBody: response
@@ -546,6 +596,7 @@ export class WebhookService implements OnModuleInit, OnModuleDestroy {
     attempt: number,
     result: {
       requestUrl: string;
+      requestBody: string | null;
       success: boolean;
       responseStatus: number | null;
       responseBody: string | null;
@@ -561,6 +612,7 @@ export class WebhookService implements OnModuleInit, OnModuleDestroy {
           submissionId,
           attempt,
           requestUrl: result.requestUrl,
+          requestBody: result.requestBody,
           success: result.success,
           responseStatus: result.responseStatus,
           responseBody: result.responseBody,

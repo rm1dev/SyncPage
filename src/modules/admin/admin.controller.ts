@@ -22,6 +22,7 @@ import { existsSync, mkdirSync } from 'fs';
 import { join } from 'path';
 import { AdminTokenGuard } from '../../common/guards/admin-token.guard';
 import {
+  FailedWebhookFilter,
   FormEngineService,
   WebhookInvocationFilter,
 } from '../form-engine/form-engine.service';
@@ -1871,6 +1872,19 @@ export class AdminController {
     };
   }
 
+  private parseFailedWebhookFilter(
+    typeValue?: string,
+    formId?: string,
+    q?: string,
+  ): FailedWebhookFilter {
+    return {
+      type:
+        typeValue === 'payment' || typeValue === 'lead' ? typeValue : undefined,
+      formId: formId?.trim() || undefined,
+      q: q?.trim() || undefined,
+    };
+  }
+
   @Get('developers/webhook-history')
   @UseGuards(AdminTokenGuard)
   @Render('admin/webhook-history')
@@ -1911,6 +1925,7 @@ export class AdminController {
         id: item.id,
         attempt: item.attempt,
         requestUrl: item.requestUrl,
+        requestBody: item.requestBody,
         success: item.success,
         responseStatus: item.responseStatus,
         responseBody: item.responseBody,
@@ -1960,6 +1975,7 @@ export class AdminController {
       { header: 'نود مبدا', key: 'nodeTitle', width: 20 },
       { header: 'تلاش', key: 'attempt', width: 10 },
       { header: 'آدرس وب‌هوک (URL)', key: 'requestUrl', width: 35 },
+      { header: 'بدنه درخواست (Request Body)', key: 'requestBody', width: 35 },
       { header: 'نتیجه', key: 'status', width: 12 },
       { header: 'کد وضعیت HTTP', key: 'responseStatus', width: 16 },
       { header: 'زمان پاسخ (ms)', key: 'durationMs', width: 16 },
@@ -1978,6 +1994,7 @@ export class AdminController {
       nodeTitle: item.submission.edgeNode?.title || 'سرور Master (لوکال)',
       attempt: item.attempt,
       requestUrl: item.requestUrl,
+      requestBody: item.requestBody || '—',
       status: item.success ? 'موفق' : 'ناموفق',
       responseStatus: item.responseStatus ? String(item.responseStatus) : '—',
       durationMs:
@@ -2018,38 +2035,97 @@ export class AdminController {
     @Query('flash') flash?: string,
     @Query('error') error?: string,
   ) {
-    const raw = await this.forms.listFailedWebhooks();
-    const items = raw.map((s) => {
-      const d = new Date(s.createdAt);
-      const j = (d as any).jalali;
-      const jdateStr = j
-        ? `${j.year}/${String(j.month).padStart(2, '0')}/${String(j.date).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
-        : d.toLocaleString('fa-IR');
-
-      return {
-        id: s.id,
-        formTitle: s.form?.title || '—',
-        jalaliDate: jdateStr,
-        attempts: s.webhookAttempts,
-        lastError: s.webhookLastError,
-        payloadStr: JSON.stringify(s.payload, null, 2),
-      };
-    });
-
+    const forms = await this.forms.list();
     return {
       layout: 'main',
       title: 'خطاهای وب‌هوک',
       active: 'failed-webhooks',
       flash,
       error,
-      items,
+      forms,
+    };
+  }
+
+  @Get('api/failed-webhooks')
+  @UseGuards(AdminTokenGuard)
+  async failedWebhooksApi(
+    @Query('page') pageValue?: string,
+    @Query('pageSize') pageSizeValue?: string,
+    @Query('type') typeValue?: string,
+    @Query('formId') formId?: string,
+    @Query('q') q?: string,
+  ) {
+    const page = Math.max(1, Number.parseInt(pageValue || '1', 10) || 1);
+    const pageSize = Math.min(
+      100,
+      Math.max(10, Number.parseInt(pageSizeValue || '20', 10) || 20),
+    );
+    const filter = this.parseFailedWebhookFilter(typeValue, formId, q);
+    const result = await this.forms.listFailedWebhooks(page, pageSize, filter);
+
+    return {
+      pagination: result.pagination,
+      stats: result.stats,
+      items: result.items.map((s) => {
+        const latest = s.webhookInvocations[0] ?? null;
+        return {
+          id: s.id,
+          formId: s.form.id,
+          formTitle: s.form.title,
+          formKey: s.form.key,
+          formSlug: s.form.slug,
+          requestMethod: s.form.webhookMethod || 'POST',
+          nodeTitle: s.edgeNode?.title || 'سرور Master (لوکال)',
+          attempts: s.webhookAttempts,
+          lastError: s.webhookLastError || latest?.error || null,
+          payload: s.payload,
+          createdAt: s.createdAt.toISOString(),
+          updatedAt: s.updatedAt.toISOString(),
+          payment: s.payment
+            ? {
+                invoiceNumber: s.payment.invoiceNumber,
+                amount: s.payment.amount,
+                quantity: s.payment.quantity,
+                refId: s.payment.refId,
+                status: s.payment.status,
+                productTitle: s.payment.product?.title || null,
+                productSku: s.payment.product?.sku || null,
+              }
+            : null,
+          latestInvocation: latest
+            ? {
+                id: latest.id,
+                attempt: latest.attempt,
+                requestUrl: latest.requestUrl,
+                requestBody: latest.requestBody,
+                responseStatus: latest.responseStatus,
+                responseBody: latest.responseBody,
+                responseHeaders: latest.responseHeaders,
+                error: latest.error,
+                durationMs: latest.durationMs,
+                createdAt: latest.createdAt.toISOString(),
+              }
+            : null,
+        };
+      }),
     };
   }
 
   @Get('failed-webhooks/export/excel')
   @UseGuards(AdminTokenGuard)
-  async exportFailedWebhooksExcel(@Res() res: Response) {
-    const raw = await this.forms.listFailedWebhooks();
+  async exportFailedWebhooksExcel(
+    @Res() res: Response,
+    @Query('type') typeValue?: string,
+    @Query('formId') formId?: string,
+    @Query('q') q?: string,
+  ) {
+    const filter = this.parseFailedWebhookFilter(typeValue, formId, q);
+    const result = await this.forms.listFailedWebhooks(
+      undefined,
+      undefined,
+      filter,
+    );
+    const raw = result.items;
 
     // استخراج تمام کلیدهای منحصر به فرد payload برای ستون‌ها
     const payloadKeys = new Set<string>();
@@ -2063,8 +2139,12 @@ export class AdminController {
       { header: 'عنوان فرم', key: 'formTitle', width: 22 },
       { header: 'کلید فرم', key: 'formKey', width: 18 },
       { header: 'نود مبدا', key: 'nodeTitle', width: 20 },
+      { header: 'شماره فاکتور', key: 'invoiceNumber', width: 14 },
       { header: 'تعداد تلاش', key: 'attempts', width: 14 },
+      { header: 'کد وضعیت HTTP', key: 'responseStatus', width: 16 },
       { header: 'آخرین متن خطا', key: 'lastError', width: 35 },
+      { header: 'آخرین بدنه درخواست', key: 'requestBody', width: 35 },
+      { header: 'آخرین پاسخ سرور', key: 'responseBody', width: 35 },
       { header: 'تاریخ ثبت لید (جلالی)', key: 'jalaliDate', width: 22 },
       { header: 'آخرین بروزرسانی (جلالی)', key: 'updatedAtFa', width: 22 },
       { header: 'تاریخ میلادی', key: 'createdAt', width: 22 },
@@ -2076,14 +2156,19 @@ export class AdminController {
     ];
 
     const rows = raw.map((s) => {
+      const latest = s.webhookInvocations[0] ?? null;
       const payloadObj = (s.payload || {}) as Record<string, unknown>;
-      const rowData: Record<string, any> = {
+      const rowData: Record<string, unknown> = {
         id: s.id,
         formTitle: s.form?.title || '—',
         formKey: s.form?.key || '—',
         nodeTitle: s.edgeNode ? s.edgeNode.title : 'سرور Master (لوکال)',
+        invoiceNumber: s.payment?.invoiceNumber ?? '—',
         attempts: s.webhookAttempts,
-        lastError: s.webhookLastError || '—',
+        responseStatus: latest?.responseStatus ?? '—',
+        lastError: s.webhookLastError || latest?.error || '—',
+        requestBody: latest?.requestBody || '—',
+        responseBody: latest?.responseBody || '—',
         jalaliDate: formatJalaliDateTime(s.createdAt),
         updatedAtFa: formatJalaliDateTime(s.updatedAt),
         createdAt: new Date(s.createdAt)
@@ -2094,12 +2179,17 @@ export class AdminController {
 
       payloadKeys.forEach((key) => {
         const val = payloadObj[key];
-        rowData[`payload_${key}`] =
-          val !== undefined && val !== null
-            ? typeof val === 'object'
-              ? JSON.stringify(val)
-              : String(val)
-            : '';
+        if (
+          typeof val === 'string' ||
+          typeof val === 'number' ||
+          typeof val === 'boolean'
+        ) {
+          rowData[`payload_${key}`] = String(val);
+        } else if (val !== undefined && val !== null) {
+          rowData[`payload_${key}`] = JSON.stringify(val);
+        } else {
+          rowData[`payload_${key}`] = '';
+        }
       });
 
       return rowData;
@@ -2118,15 +2208,36 @@ export class AdminController {
 
   @Post('failed-webhooks/:id/retry')
   @UseGuards(AdminTokenGuard)
-  async retryWebhook(@Param('id') id: string, @Res() res: Response) {
+  async retryWebhook(
+    @Param('id') id: string,
+    @Req() req: Request,
+    @Res() res: Response,
+  ) {
+    const wantsJson =
+      (typeof req.headers.accept === 'string' &&
+        req.headers.accept.includes('application/json')) ||
+      req.headers['x-requested-with'] === 'XMLHttpRequest';
+
     try {
       await this.webhook.retryFailedWebhook(id);
+      if (wantsJson) {
+        return res.json({
+          success: true,
+          message: 'وب‌هوک با موفقیت ارسال شد',
+        });
+      }
       return res.redirect(
         '/spadmin/failed-webhooks?flash=' +
           encodeURIComponent('وب‌هوک با موفقیت ارسال شد'),
       );
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : String(err);
+      if (wantsJson) {
+        return res.status(400).json({
+          success: false,
+          error: message,
+        });
+      }
       return res.redirect(
         '/spadmin/failed-webhooks?error=' +
           encodeURIComponent(`ارسال مجدد ناموفق بود: ${message}`),

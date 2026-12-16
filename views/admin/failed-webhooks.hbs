@@ -6,7 +6,22 @@
       </button>
       <h1>خطاهای ارسال وب‌هوک</h1>
     </div>
-    <span class="subtitle">لیدهایی که ارسال وب‌هوک آن‌ها با خطا مواجه شده است</span>
+    <span class="subtitle">بررسی علت خطا، مشاهده اطلاعات لید و آخرین پاسخ سرور مقصد و ارسال مجدد</span>
+  </div>
+
+  <div class="wh-header-actions">
+    <a href="/spadmin/developers/webhook-history" class="btn btn-secondary">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+      <span>تاریخچه فراخوانی‌ها</span>
+    </a>
+    <button id="fw-refresh" type="button" class="btn btn-primary">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
+      <span>بروزرسانی</span>
+    </button>
+    <a id="fw-export" href="/spadmin/failed-webhooks/export/excel" class="btn btn-secondary wh-export-btn">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+      <span>خروجی اکسل</span>
+    </a>
   </div>
 </header>
 
@@ -23,52 +38,92 @@
   </div>
 {{/if}}
 
-<div class="content-wrapper">
-  <div class="section-header">
-    <span>لیست خطاهای ارسال</span>
-    <div style="display: flex; align-items: center; gap: 0.75rem;">
-      <span class="status-pill">{{items.length}} مورد</span>
-      <a href="/spadmin/failed-webhooks/export/excel" class="btn btn-secondary" style="display: inline-flex; align-items: center; gap: 0.4rem; background: #059669; border-color: #059669; color: white; text-decoration: none; padding: 0.4rem 0.8rem; border-radius: 6px; font-size: 0.85rem;">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-        <span>خروجی اکسل</span>
-      </a>
+<section class="wh-stats-grid" aria-label="خلاصه خطاهای ارسال وب‌هوک">
+  <div class="wh-stat-card wh-stat-failed">
+    <span class="wh-stat-label">کل خطاهای باز</span>
+    <strong class="wh-stat-value" id="fw-stat-total">—</strong>
+    <span class="wh-stat-meta">مطابق فیلتر فرم و جستجو</span>
+  </div>
+  <div class="wh-stat-card wh-stat-warning">
+    <span class="wh-stat-label">سفارش‌های پرداخت آنلاین</span>
+    <strong class="wh-stat-value" id="fw-stat-payment">—</strong>
+    <span class="wh-stat-meta" id="fw-stat-lead-meta">فرم عادی: —</span>
+  </div>
+  <div class="wh-stat-card wh-stat-total">
+    <span class="wh-stat-label">فرم‌های متأثر</span>
+    <strong class="wh-stat-value" id="fw-stat-forms">—</strong>
+    <span class="wh-stat-meta">دارای خطای ارسال باز</span>
+  </div>
+  <div class="wh-stat-card wh-stat-latency">
+    <span class="wh-stat-label">مجموع تلاش‌های ناموفق</span>
+    <strong class="wh-stat-value" id="fw-stat-attempts">—</strong>
+    <span class="wh-stat-meta">جمع کل تلاش‌های ثبت‌شده</span>
+  </div>
+</section>
+
+<div class="content-wrapper failed-webhooks" data-endpoint="/spadmin/api/failed-webhooks" data-export-base="/spadmin/failed-webhooks/export/excel">
+  <div class="wh-toolbar">
+    <div class="wh-status-tabs" role="group" aria-label="فیلتر نوع فرم">
+      <button type="button" class="wh-tab-btn is-active" data-type="">همه</button>
+      <button type="button" class="wh-tab-btn" data-type="payment">پرداخت آنلاین</button>
+      <button type="button" class="wh-tab-btn" data-type="lead">فرم عادی</button>
+    </div>
+
+    <div class="wh-filter-group">
+      <select id="fw-filter-form" class="form-control wh-filter-select" aria-label="فیلتر بر اساس فرم">
+        <option value="">همه فرم‌ها</option>
+        {{#each forms}}
+          <option value="{{id}}">{{title}} ({{key}})</option>
+        {{/each}}
+      </select>
+    </div>
+
+    <div class="wh-search-wrap">
+      <svg class="wh-search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+      <input
+        type="search"
+        id="fw-filter-search"
+        class="form-control wh-search-input"
+        placeholder="جستجو در خطا، پاسخ سرور، آدرس، کد رهگیری، فاکتور یا شناسه..."
+        aria-label="جستجو در خطاهای وب‌هوک"
+      />
+    </div>
+
+    <div class="wh-page-size-wrap">
+      <select id="fw-page-size" class="form-control wh-filter-select wh-page-size-select" data-tom-select-off aria-label="تعداد در صفحه">
+        <option value="20" selected>۲۰ در صفحه</option>
+        <option value="50">۵۰ در صفحه</option>
+        <option value="100">۱۰۰ در صفحه</option>
+      </select>
     </div>
   </div>
-  <div class="table-responsive">
-    <table class="data-table">
+
+  <div class="wh-status-bar">
+    <p id="fw-message" class="webhook-history-message" aria-live="polite"></p>
+    <span id="fw-count" class="status-pill">در حال دریافت...</span>
+  </div>
+
+  <div class="table-responsive wh-table-wrap">
+    <table class="data-table wh-table fw-table">
       <thead>
         <tr>
-          <th>نام فرم</th>
-          <th>تاریخ ثبت (جلالی)</th>
-          <th>تعداد تلاش</th>
-          <th>خطا / جزئیات لید</th>
-          <th class="actions">عملیات</th>
+          <th class="fw-col-status">وضعیت / تلاش</th>
+          <th class="fw-col-form">فرم و منبع</th>
+          <th class="fw-col-error">خطا و آخرین پاسخ</th>
+          <th class="fw-col-time">زمان ثبت / آخرین تلاش</th>
+          <th class="fw-col-actions">عملیات</th>
+          <th class="wh-col-expand" aria-label="جزئیات">جزئیات</th>
         </tr>
       </thead>
-      <tbody>
-        {{#each items}}
+      <tbody id="fw-body">
         <tr>
-          <td style="font-weight: 600;">{{formTitle}}</td>
-          <td style="white-space: nowrap;">{{jalaliDate}}</td>
-          <td><span class="status-pill" style="background: rgba(239, 68, 68, 0.2); color: #f87171;">{{attempts}} بار</span></td>
-          <td>
-            <div style="font-size: 0.85rem; color: #ef4444; margin-bottom: 0.5rem; max-width: 400px; word-wrap: break-word;">{{lastError}}</div>
-            <pre style="margin: 0; padding: 0.5rem; background: rgba(0,0,0,0.2); border-radius: 4px; font-size: 0.8rem; max-width: 400px; overflow-x: auto;">{{payloadStr}}</pre>
-          </td>
-          <td class="actions">
-            <form method="POST" action="/spadmin/failed-webhooks/{{id}}/retry">
-              <button type="submit" class="btn btn-primary" style="height: 32px; padding: 0 1rem; font-size: 0.85rem;" onclick="return confirm('آیا می‌خواهید درخواست دوباره ارسال شود؟')">تلاش مجدد</button>
-            </form>
+          <td colspan="6" style="text-align: center; color: var(--text-muted); padding: 2.5rem;">
+            در حال دریافت اطلاعات...
           </td>
         </tr>
-        {{else}}
-        <tr>
-          <td colspan="5" style="text-align: center; color: var(--text-muted); padding: 2rem;">
-            موردی یافت نشد. همه لیدها با موفقیت ارسال شده‌اند.
-          </td>
-        </tr>
-        {{/each}}
       </tbody>
     </table>
   </div>
+
+  <nav id="fw-pagination" class="webhook-history-pagination" aria-label="صفحه‌بندی خطاهای وب‌هوک"></nav>
 </div>

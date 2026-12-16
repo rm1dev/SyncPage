@@ -36,6 +36,12 @@ export interface WebhookInvocationFilter {
   q?: string;
 }
 
+export interface FailedWebhookFilter {
+  type?: 'payment' | 'lead';
+  formId?: string;
+  q?: string;
+}
+
 @Injectable()
 export class FormEngineService {
   constructor(
@@ -904,6 +910,7 @@ export class FormEngineService {
     if (search) {
       baseWhere.OR = [
         { requestUrl: { contains: search, mode: 'insensitive' } },
+        { requestBody: { contains: search, mode: 'insensitive' } },
         { responseBody: { contains: search, mode: 'insensitive' } },
         { error: { contains: search, mode: 'insensitive' } },
         { submissionId: { contains: search, mode: 'insensitive' } },
@@ -1014,15 +1021,145 @@ export class FormEngineService {
     };
   }
 
-  listFailedWebhooks() {
-    return this.prisma.formSubmission.findMany({
-      where: { webhookStatus: 'FAILED' },
-      include: {
-        form: { select: { title: true, key: true } },
-        edgeNode: { select: { title: true, host: true } },
+  async listFailedWebhooks(
+    page?: number,
+    pageSize?: number,
+    filter: FailedWebhookFilter = {},
+  ) {
+    const baseWhere: Prisma.FormSubmissionWhereInput = {
+      webhookStatus: 'FAILED',
+    };
+    if (filter.formId) {
+      baseWhere.formId = filter.formId;
+    }
+
+    const search = filter.q?.trim();
+    if (search) {
+      const orConditions: Prisma.FormSubmissionWhereInput[] = [
+        { id: { contains: search, mode: 'insensitive' } },
+        { webhookLastError: { contains: search, mode: 'insensitive' } },
+        { form: { title: { contains: search, mode: 'insensitive' } } },
+        { form: { key: { contains: search, mode: 'insensitive' } } },
+        {
+          payment: { is: { refId: { contains: search, mode: 'insensitive' } } },
+        },
+        {
+          webhookInvocations: {
+            some: {
+              OR: [
+                { requestUrl: { contains: search, mode: 'insensitive' } },
+                { requestBody: { contains: search, mode: 'insensitive' } },
+                { responseBody: { contains: search, mode: 'insensitive' } },
+                { error: { contains: search, mode: 'insensitive' } },
+              ],
+            },
+          },
+        },
+      ];
+
+      if (/^\d+$/.test(search)) {
+        const numeric = Number(search);
+        if (
+          Number.isSafeInteger(numeric) &&
+          numeric > 0 &&
+          numeric <= 2147483647
+        ) {
+          orConditions.push({ payment: { is: { invoiceNumber: numeric } } });
+        }
+      }
+
+      baseWhere.OR = orConditions;
+    }
+
+    const where: Prisma.FormSubmissionWhereInput = { ...baseWhere };
+    if (filter.type === 'payment') {
+      where.payment = { isNot: null };
+    } else if (filter.type === 'lead') {
+      where.payment = { is: null };
+    }
+
+    const include = {
+      form: {
+        select: {
+          id: true,
+          title: true,
+          key: true,
+          slug: true,
+          webhookMethod: true,
+          paymentEnabled: true,
+        },
       },
-      orderBy: { updatedAt: 'desc' },
-    });
+      edgeNode: { select: { title: true, host: true } },
+      payment: {
+        select: {
+          invoiceNumber: true,
+          amount: true,
+          quantity: true,
+          refId: true,
+          status: true,
+          product: { select: { title: true, sku: true } },
+        },
+      },
+      webhookInvocations: {
+        orderBy: { createdAt: 'desc' },
+        take: 1,
+        select: {
+          id: true,
+          attempt: true,
+          requestUrl: true,
+          requestBody: true,
+          responseStatus: true,
+          responseBody: true,
+          responseHeaders: true,
+          error: true,
+          durationMs: true,
+          createdAt: true,
+        },
+      },
+    } satisfies Prisma.FormSubmissionInclude;
+
+    const isPaginated = page !== undefined && pageSize !== undefined;
+    const [total, items, allTotal, paymentCount, distinctForms, attemptAgg] =
+      await this.prisma.$transaction([
+        this.prisma.formSubmission.count({ where }),
+        this.prisma.formSubmission.findMany({
+          where,
+          include,
+          orderBy: { updatedAt: 'desc' },
+          skip: isPaginated ? (page - 1) * pageSize : undefined,
+          take: isPaginated ? pageSize : undefined,
+        }),
+        this.prisma.formSubmission.count({ where: baseWhere }),
+        this.prisma.formSubmission.count({
+          where: { ...baseWhere, payment: { isNot: null } },
+        }),
+        this.prisma.formSubmission.findMany({
+          where: baseWhere,
+          distinct: ['formId'],
+          select: { formId: true },
+        }),
+        this.prisma.formSubmission.aggregate({
+          where: baseWhere,
+          _sum: { webhookAttempts: true },
+        }),
+      ]);
+
+    return {
+      items,
+      pagination: {
+        page: page ?? 1,
+        pageSize: pageSize ?? items.length,
+        total: isPaginated ? total : items.length,
+        totalPages: pageSize ? Math.max(1, Math.ceil(total / pageSize)) : 1,
+      },
+      stats: {
+        total: allTotal,
+        paymentCount,
+        leadCount: Math.max(0, allTotal - paymentCount),
+        affectedFormsCount: distinctForms.length,
+        totalAttempts: attemptAgg._sum.webhookAttempts ?? 0,
+      },
+    };
   }
 
   private buildSubmissionWhere(

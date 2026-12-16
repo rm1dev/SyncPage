@@ -117,6 +117,7 @@ model WebhookInvocation {
   submission     FormSubmission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
   attempt        Int
   requestUrl     String
+  requestBody    String?
   success        Boolean
   responseStatus Int?
   responseBody   String?

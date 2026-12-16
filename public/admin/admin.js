@@ -3427,49 +3427,17 @@ function escapeHtml(value) {
 
 document.addEventListener('DOMContentLoaded', initSyncOperationModal);
 
-function initWebhookHistory() {
-  const root = document.querySelector('.webhook-history');
-  if (!root) return;
-
-  const endpoint = root.getAttribute('data-endpoint');
-  const exportBase =
-    root.getAttribute('data-export-base') ||
-    '/spadmin/developers/webhook-history/export/excel';
-  const body = document.getElementById('webhook-history-body');
-  const count = document.getElementById('webhook-history-count');
-  const message = document.getElementById('webhook-history-message');
-  const pagination = document.getElementById('webhook-history-pagination');
-  const refreshButton = document.getElementById('webhook-history-refresh');
-  const exportLink = document.getElementById('webhook-history-export');
-  const statusTabs = root.querySelector('.wh-status-tabs');
-  const formSelect = document.getElementById('webhook-filter-form');
-  const searchInput = document.getElementById('webhook-filter-search');
-  const pageSizeSelect = document.getElementById('webhook-page-size');
-
-  const statTotal = document.getElementById('wh-stat-total');
-  const statSuccess = document.getElementById('wh-stat-success');
-  const statFailed = document.getElementById('wh-stat-failed');
-  const statRate = document.getElementById('wh-stat-rate');
-  const statLatency = document.getElementById('wh-stat-latency');
-
-  let page = 1;
-  let pageSize = Number(pageSizeSelect?.value || 20) || 20;
-  let status = '';
-  let formId = '';
-  let q = '';
-  let searchTimer = null;
-  const expandedIds = new Set();
-  const itemsById = new Map();
-
-  const escapeText = (value) =>
-    String(value === null || value === undefined ? '' : value)
+const WebhookInspectorUtils = {
+  escapeText(value) {
+    return String(value === null || value === undefined ? '' : value)
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;')
       .replace(/'/g, '&#39;');
+  },
 
-  const copyText = async (text, toastMsg = 'کپی شد') => {
+  async copyText(text, toastMsg = 'کپی شد') {
     const str = String(text ?? '');
     if (!str) return;
     try {
@@ -3490,9 +3458,9 @@ function initWebhookHistory() {
       ta.remove();
     }
     showToast(toastMsg, 'success');
-  };
+  },
 
-  const formatJalaliTime = (value) => {
+  formatJalaliTime(value) {
     try {
       return new Intl.DateTimeFormat('fa-IR', {
         year: 'numeric',
@@ -3505,9 +3473,9 @@ function initWebhookHistory() {
     } catch {
       return String(value || '');
     }
-  };
+  },
 
-  const parsePrettyBody = (raw) => {
+  parsePrettyBody(raw) {
     if (raw === null || raw === undefined || raw === '') {
       return { isJson: false, formatted: '', parsed: null };
     }
@@ -3535,9 +3503,9 @@ function initWebhookHistory() {
       }
     }
     return { isJson: false, formatted: text, parsed: null };
-  };
+  },
 
-  const highlightJsonHtml = (prettyStr) => {
+  highlightJsonHtml(prettyStr) {
     const tokenRe =
       /("(?:\\u[a-fA-F0-9]{4}|\\[^u]|[^\\"])*"(?:\s*:)?|\b(?:true|false|null)\b|-?\d+(?:\.\d*)?(?:[eE][+-]?\d+)?)/g;
     let out = '';
@@ -3545,31 +3513,31 @@ function initWebhookHistory() {
     let match;
     while ((match = tokenRe.exec(prettyStr)) !== null) {
       if (match.index > lastIndex) {
-        out += escapeText(prettyStr.slice(lastIndex, match.index));
+        out += this.escapeText(prettyStr.slice(lastIndex, match.index));
       }
       const token = match[0];
       if (token.startsWith('"')) {
         if (/:\s*$/.test(token)) {
           const quoteEnd = token.lastIndexOf('"') + 1;
-          out += `<span class="wh-json-key">${escapeText(token.slice(0, quoteEnd))}</span>${escapeText(token.slice(quoteEnd))}`;
+          out += `<span class="wh-json-key">${this.escapeText(token.slice(0, quoteEnd))}</span>${this.escapeText(token.slice(quoteEnd))}`;
         } else {
-          out += `<span class="wh-json-str">${escapeText(token)}</span>`;
+          out += `<span class="wh-json-str">${this.escapeText(token)}</span>`;
         }
       } else {
         let cls = 'wh-json-num';
         if (token === 'true' || token === 'false') cls = 'wh-json-bool';
         else if (token === 'null') cls = 'wh-json-null';
-        out += `<span class="${cls}">${escapeText(token)}</span>`;
+        out += `<span class="${cls}">${this.escapeText(token)}</span>`;
       }
       lastIndex = tokenRe.lastIndex;
     }
     if (lastIndex < prettyStr.length) {
-      out += escapeText(prettyStr.slice(lastIndex));
+      out += this.escapeText(prettyStr.slice(lastIndex));
     }
     return out;
-  };
+  },
 
-  const collectTextMessages = (node, bag, depth = 0) => {
+  collectTextMessages(node, bag, depth = 0) {
     if (depth > 4 || bag.length >= 3 || node === null || node === undefined) {
       return;
     }
@@ -3578,47 +3546,213 @@ function initWebhookHistory() {
       return;
     }
     if (Array.isArray(node)) {
-      for (const entry of node) collectTextMessages(entry, bag, depth + 1);
+      for (const entry of node) {
+        this.collectTextMessages(entry, bag, depth + 1);
+      }
       return;
     }
     if (typeof node === 'object') {
       for (const val of Object.values(node)) {
-        collectTextMessages(val, bag, depth + 1);
+        this.collectTextMessages(val, bag, depth + 1);
       }
     }
-  };
+  },
 
-  const extractPreview = (item) => {
-    if (item.responseBody) {
-      const parsedInfo = parsePrettyBody(item.responseBody);
+  extractErrorPreview(
+    responseBody,
+    error,
+    success = false,
+    emptyFallback = 'بدون بدنه پاسخ',
+  ) {
+    if (responseBody) {
+      const parsedInfo = this.parsePrettyBody(responseBody);
       if (parsedInfo.isJson && parsedInfo.parsed) {
         const obj = parsedInfo.parsed;
-        if (!item.success && !Array.isArray(obj)) {
+        if (!success && !Array.isArray(obj)) {
           const msgs = [];
-          if (obj.errors) collectTextMessages(obj.errors, msgs);
-          else if (obj.message) collectTextMessages(obj.message, msgs);
-          else if (obj.detail) collectTextMessages(obj.detail, msgs);
-          else if (obj.error) collectTextMessages(obj.error, msgs);
+          if (obj.errors) this.collectTextMessages(obj.errors, msgs);
+          else if (obj.message) this.collectTextMessages(obj.message, msgs);
+          else if (obj.detail) this.collectTextMessages(obj.detail, msgs);
+          else if (obj.error) this.collectTextMessages(obj.error, msgs);
           if (msgs.length > 0) {
             return { text: msgs.join('، '), isError: true, isEmpty: false };
           }
         }
         return {
           text: JSON.stringify(parsedInfo.parsed),
-          isError: !item.success,
+          isError: !success,
           isEmpty: false,
         };
       }
-      const compact = String(item.responseBody).replace(/\s+/g, ' ').trim();
+      const compact = String(responseBody).replace(/\s+/g, ' ').trim();
       if (compact) {
-        return { text: compact, isError: !item.success, isEmpty: false };
+        return { text: compact, isError: !success, isEmpty: false };
       }
     }
-    if (item.error) {
-      return { text: item.error, isError: true, isEmpty: false };
+    if (error) {
+      return { text: error, isError: true, isEmpty: false };
     }
-    return { text: 'بدون بدنه پاسخ', isError: false, isEmpty: true };
-  };
+    return {
+      text: emptyFallback,
+      isError: !success && emptyFallback !== 'بدون بدنه پاسخ',
+      isEmpty: true,
+    };
+  },
+
+  methodClassName(method) {
+    const upper = String(method || 'POST').toUpperCase();
+    if (upper === 'GET') return 'method-get';
+    if (upper === 'PUT') return 'method-put';
+    return 'method-post';
+  },
+
+  extractHeaderEntries(headersObj) {
+    if (
+      headersObj &&
+      typeof headersObj === 'object' &&
+      !Array.isArray(headersObj)
+    ) {
+      return Object.entries(headersObj);
+    }
+    return [];
+  },
+
+  renderHeadersTableHtml(headerEntries, emptyText = 'هدری ثبت نشده است.') {
+    if (!headerEntries.length) {
+      return `<div class="wh-empty-pane">${this.escapeText(emptyText)}</div>`;
+    }
+    return `<table class="wh-headers-table" dir="ltr"><tbody>${headerEntries
+      .map(
+        ([k, v]) =>
+          `<tr><th>${this.escapeText(k)}</th><td>${this.escapeText(
+            Array.isArray(v) ? v.join(', ') : String(v ?? ''),
+          )}</td></tr>`,
+      )
+      .join('')}</tbody></table>`;
+  },
+
+  renderCodePaneBody(bodyInfo, emptyText = 'بدنه‌ای ثبت نشده است.') {
+    if (!bodyInfo.formatted) {
+      return `<div class="wh-empty-pane">${this.escapeText(emptyText)}</div>`;
+    }
+    return `<pre class="wh-code-pre" dir="ltr">${
+      bodyInfo.isJson
+        ? this.highlightJsonHtml(bodyInfo.formatted)
+        : this.escapeText(bodyInfo.formatted)
+    }</pre>`;
+  },
+
+  renderPaginationHtml(total, currentPage, totalPages) {
+    if (!total) return '';
+    const pages = [];
+    const start = Math.max(1, currentPage - 2);
+    const end = Math.min(totalPages, currentPage + 2);
+    if (start > 1) {
+      pages.push(1);
+      if (start > 2) pages.push('...');
+    }
+    for (let i = start; i <= end; i += 1) pages.push(i);
+    if (end < totalPages) {
+      if (end < totalPages - 1) pages.push('...');
+      pages.push(totalPages);
+    }
+
+    const pageButtons = pages
+      .map((p) =>
+        p === '...'
+          ? '<span>…</span>'
+          : `<button type="button" data-page="${p}" class="${p === currentPage ? 'is-active' : ''}">${p.toLocaleString('fa-IR')}</button>`,
+      )
+      .join('');
+
+    return `<button type="button" data-page="${currentPage - 1}" ${currentPage <= 1 ? 'disabled' : ''}>قبلی</button>
+      ${pageButtons}
+      <button type="button" data-page="${currentPage + 1}" ${currentPage >= totalPages ? 'disabled' : ''}>بعدی</button>
+      <span>صفحه ${currentPage.toLocaleString('fa-IR')} از ${totalPages.toLocaleString('fa-IR')}</span>`;
+  },
+
+  toggleExpandedRow(row, expandedIds) {
+    const id = row.getAttribute('data-wh-id');
+    if (!id) return;
+
+    const detailRow = row.nextElementSibling;
+    const expandBtn = row.querySelector('.wh-expand-btn');
+    const shouldExpand = !expandedIds.has(id);
+
+    if (shouldExpand) {
+      expandedIds.add(id);
+    } else {
+      expandedIds.delete(id);
+    }
+
+    row.classList.toggle('is-expanded', shouldExpand);
+    if (expandBtn) {
+      expandBtn.setAttribute('aria-expanded', shouldExpand ? 'true' : 'false');
+    }
+    if (detailRow && detailRow.getAttribute('data-wh-detail-for') === id) {
+      detailRow.hidden = !shouldExpand;
+    }
+  },
+};
+
+function initWebhookHistory() {
+  const root = document.querySelector('.webhook-history');
+  if (!root) return;
+
+  const U = WebhookInspectorUtils;
+  const endpoint = root.getAttribute('data-endpoint');
+  const exportBase =
+    root.getAttribute('data-export-base') ||
+    '/spadmin/developers/webhook-history/export/excel';
+  const body = document.getElementById('webhook-history-body');
+  const count = document.getElementById('webhook-history-count');
+  const message = document.getElementById('webhook-history-message');
+  const pagination = document.getElementById('webhook-history-pagination');
+  const refreshButton = document.getElementById('webhook-history-refresh');
+  const exportLink = document.getElementById('webhook-history-export');
+  const statusTabs = root.querySelector('.wh-status-tabs');
+  const formSelect = document.getElementById('webhook-filter-form');
+  const searchInput = document.getElementById('webhook-filter-search');
+  const pageSizeSelect = document.getElementById('webhook-page-size');
+
+  const statTotal = document.getElementById('wh-stat-total');
+  const statSuccess = document.getElementById('wh-stat-success');
+  const statFailed = document.getElementById('wh-stat-failed');
+  const statRate = document.getElementById('wh-stat-rate');
+  const statLatency = document.getElementById('wh-stat-latency');
+
+  const initialParams = new URLSearchParams(window.location.search);
+  const initialStatus = initialParams.get('status') || '';
+
+  let page = 1;
+  let pageSize = Number(pageSizeSelect?.value || 20) || 20;
+  let status =
+    initialStatus === 'success' || initialStatus === 'failed'
+      ? initialStatus
+      : '';
+  let formId = initialParams.get('formId') || '';
+  let q = initialParams.get('q') || '';
+  let searchTimer = null;
+  const expandedIds = new Set();
+  const itemsById = new Map();
+
+  if (statusTabs && status) {
+    statusTabs
+      .querySelectorAll('.wh-tab-btn')
+      .forEach((b) =>
+        b.classList.toggle(
+          'is-active',
+          (b.getAttribute('data-status') || '') === status,
+        ),
+      );
+  }
+  if (formSelect && formId) {
+    formSelect.value = formId;
+    if (formSelect.tomselect) formSelect.tomselect.setValue(formId, true);
+  }
+  if (searchInput && q) {
+    searchInput.value = q;
+  }
 
   const buildFilterQuery = (includePaging = true) => {
     const params = new URLSearchParams();
@@ -3668,82 +3802,74 @@ function initWebhookHistory() {
     }
   };
 
-  const methodClassName = (method) => {
-    const upper = String(method || 'POST').toUpperCase();
-    if (upper === 'GET') return 'method-get';
-    if (upper === 'PUT') return 'method-put';
-    return 'method-post';
-  };
-
   const renderDetailRow = (item, isExpanded) => {
     const method = String(item.requestMethod || 'POST').toUpperCase();
-    const bodyInfo = parsePrettyBody(item.responseBody);
-    const headerEntries =
-      item.responseHeaders &&
-      typeof item.responseHeaders === 'object' &&
-      !Array.isArray(item.responseHeaders)
-        ? Object.entries(item.responseHeaders)
-        : [];
+    const requestBodyInfo = U.parsePrettyBody(item.requestBody);
+    const hasRequestBody = Boolean(requestBodyInfo.formatted);
+    const requestBadge = hasRequestBody
+      ? requestBodyInfo.isJson
+        ? 'JSON'
+        : 'TEXT'
+      : method === 'GET'
+        ? 'GET'
+        : 'EMPTY';
+    const bodyInfo = U.parsePrettyBody(item.responseBody);
+    const headerEntries = U.extractHeaderEntries(item.responseHeaders);
 
-    const bodyPaneHtml = bodyInfo.formatted
-      ? `<pre class="wh-code-pre" dir="ltr">${
-          bodyInfo.isJson
-            ? highlightJsonHtml(bodyInfo.formatted)
-            : escapeText(bodyInfo.formatted)
-        }</pre>`
-      : '<div class="wh-empty-pane">بدنه‌ای از سرور مقصد دریافت نشد.</div>';
-
-    const headersPaneHtml =
-      headerEntries.length > 0
-        ? `<table class="wh-headers-table" dir="ltr"><tbody>${headerEntries
-            .map(
-              ([k, v]) =>
-                `<tr><th>${escapeText(k)}</th><td>${escapeText(
-                  Array.isArray(v) ? v.join(', ') : String(v ?? ''),
-                )}</td></tr>`,
-            )
-            .join('')}</tbody></table>`
-        : '<div class="wh-empty-pane">هدری ثبت نشده است.</div>';
+    const requestBodyPaneHtml = U.renderCodePaneBody(
+      requestBodyInfo,
+      method === 'GET'
+        ? 'درخواست‌های GET بدنه ندارند (پارامترها در آدرس URL ارسال شده‌اند).'
+        : 'بدنه درخواست برای این فراخوانی ثبت نشده است.',
+    );
+    const bodyPaneHtml = U.renderCodePaneBody(
+      bodyInfo,
+      'بدنه‌ای از سرور مقصد دریافت نشد.',
+    );
+    const headersPaneHtml = U.renderHeadersTableHtml(
+      headerEntries,
+      'هدری ثبت نشده است.',
+    );
 
     const paymentChips = item.payment
       ? `<span class="wh-meta-chip">فاکتور: <strong>#${Number(item.payment.invoiceNumber).toLocaleString('fa-IR')}</strong></span>
          <span class="wh-meta-chip">مبلغ: <strong>${Number(item.payment.amount || 0).toLocaleString('fa-IR')} تومان</strong></span>
          ${
            item.payment.refId
-             ? `<span class="wh-meta-chip">کد رهگیری: <code dir="ltr">${escapeText(item.payment.refId)}</code></span>`
+             ? `<span class="wh-meta-chip">کد رهگیری: <code dir="ltr">${U.escapeText(item.payment.refId)}</code></span>`
              : ''
          }`
       : '';
 
     const failedAction = !item.success
-      ? '<a class="wh-meta-action" href="/spadmin/failed-webhooks">مدیریت و تلاش مجدد وب‌هوک‌های ناموفق</a>'
+      ? `<a class="wh-meta-action" href="/spadmin/failed-webhooks?q=${encodeURIComponent(item.submissionId)}">مدیریت و تلاش مجدد این وب‌هوک</a>`
       : '';
 
     const errorBanner = item.error
       ? `<div class="wh-inspector-error">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
-          <span>${escapeText(item.error)}</span>
+          <span>${U.escapeText(item.error)}</span>
         </div>`
       : '';
 
-    return `<tr class="wh-detail-row" data-wh-detail-for="${escapeText(item.id)}"${isExpanded ? '' : ' hidden'}>
+    return `<tr class="wh-detail-row" data-wh-detail-for="${U.escapeText(item.id)}"${isExpanded ? '' : ' hidden'}>
       <td colspan="6">
         <div class="wh-inspector">
           <div class="wh-inspector-url-bar">
-            <span class="wh-method-badge ${methodClassName(method)}">${escapeText(method)}</span>
+            <span class="wh-method-badge ${U.methodClassName(method)}">${U.escapeText(method)}</span>
             <span class="wh-inspector-url-label">آدرس مقصد:</span>
-            <code class="wh-inspector-url-code" dir="ltr">${escapeText(item.requestUrl)}</code>
-            <button type="button" class="wh-copy-btn" data-wh-copy="url" data-wh-id="${escapeText(item.id)}">کپی آدرس</button>
+            <code class="wh-inspector-url-code" dir="ltr">${U.escapeText(item.requestUrl)}</code>
+            <button type="button" class="wh-copy-btn" data-wh-copy="url" data-wh-id="${U.escapeText(item.id)}">کپی آدرس</button>
           </div>
 
           <div class="wh-inspector-meta">
             <span class="wh-meta-chip">
-              لید: <code dir="ltr">${escapeText(item.submissionId)}</code>
-              <button type="button" class="wh-copy-btn" data-wh-copy="submission" data-wh-id="${escapeText(item.id)}" style="padding: 0.12rem 0.45rem; font-size: 0.7rem;">کپی</button>
+              لید: <code dir="ltr">${U.escapeText(item.submissionId)}</code>
+              <button type="button" class="wh-copy-btn" data-wh-copy="submission" data-wh-id="${U.escapeText(item.id)}" style="padding: 0.12rem 0.45rem; font-size: 0.7rem;">کپی</button>
             </span>
             <span class="wh-meta-chip">تلاش: <strong>#${Number(item.attempt).toLocaleString('fa-IR')}</strong></span>
-            <span class="wh-meta-chip">نود: <strong>${escapeText(item.nodeTitle)}</strong></span>
-            <span class="wh-meta-chip">وضعیت HTTP: <strong>${item.responseStatus ? escapeText(item.responseStatus) : '—'}</strong></span>
+            <span class="wh-meta-chip">نود: <strong>${U.escapeText(item.nodeTitle)}</strong></span>
+            <span class="wh-meta-chip">وضعیت HTTP: <strong>${item.responseStatus ? U.escapeText(item.responseStatus) : '—'}</strong></span>
             <span class="wh-meta-chip">زمان پاسخ: <strong>${item.durationMs !== null && item.durationMs !== undefined ? `${Number(item.durationMs).toLocaleString('fa-IR')} ms` : '—'}</strong></span>
             ${paymentChips}
             ${failedAction}
@@ -3755,33 +3881,51 @@ function initWebhookHistory() {
             <section class="wh-pane">
               <div class="wh-pane-header">
                 <div class="wh-pane-title">
-                  <span>پاسخ سرور (Body)</span>
-                  <span class="wh-pane-badge">${bodyInfo.formatted ? (bodyInfo.isJson ? 'JSON' : 'TEXT') : 'EMPTY'}</span>
+                  <span>بدنه درخواست (Request Body)</span>
+                  <span class="wh-pane-badge">${U.escapeText(requestBadge)}</span>
                 </div>
                 ${
-                  bodyInfo.formatted
-                    ? `<button type="button" class="wh-copy-btn" data-wh-copy="body" data-wh-id="${escapeText(item.id)}">کپی پاسخ</button>`
+                  hasRequestBody
+                    ? `<button type="button" class="wh-copy-btn" data-wh-copy="requestBody" data-wh-id="${U.escapeText(item.id)}">کپی درخواست</button>`
                     : ''
                 }
               </div>
-              <div class="wh-pane-body">${bodyPaneHtml}</div>
+              <div class="wh-pane-body">${requestBodyPaneHtml}</div>
             </section>
 
             <section class="wh-pane">
               <div class="wh-pane-header">
                 <div class="wh-pane-title">
-                  <span>هدرهای پاسخ (Headers)</span>
-                  <span class="wh-pane-badge">${headerEntries.length.toLocaleString('fa-IR')} هدر</span>
+                  <span>پاسخ سرور (Response Body)</span>
+                  <span class="wh-pane-badge">${bodyInfo.formatted ? (bodyInfo.isJson ? 'JSON' : 'TEXT') : 'EMPTY'}</span>
                 </div>
                 ${
-                  headerEntries.length > 0
-                    ? `<button type="button" class="wh-copy-btn" data-wh-copy="headers" data-wh-id="${escapeText(item.id)}">کپی هدرها</button>`
+                  bodyInfo.formatted
+                    ? `<button type="button" class="wh-copy-btn" data-wh-copy="body" data-wh-id="${U.escapeText(item.id)}">کپی پاسخ</button>`
                     : ''
                 }
               </div>
-              <div class="wh-pane-body">${headersPaneHtml}</div>
+              <div class="wh-pane-body">${bodyPaneHtml}</div>
             </section>
           </div>
+
+          <section class="wh-pane wh-headers-pane">
+            <details class="fw-headers-disclosure">
+              <summary class="fw-headers-summary">
+                <span class="fw-headers-summary-title">
+                  <svg class="fw-headers-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
+                  <span>هدرهای پاسخ (Response Headers)</span>
+                  <span class="wh-pane-badge">${headerEntries.length.toLocaleString('fa-IR')} هدر</span>
+                </span>
+                ${
+                  headerEntries.length > 0
+                    ? `<button type="button" class="wh-copy-btn" data-wh-copy="headers" data-wh-id="${U.escapeText(item.id)}">کپی هدرها</button>`
+                    : ''
+                }
+              </summary>
+              <div class="fw-headers-body">${headersPaneHtml}</div>
+            </details>
+          </section>
         </div>
       </td>
     </tr>`;
@@ -3805,7 +3949,11 @@ function initWebhookHistory() {
           : item.success
             ? 'موفق'
             : 'خطا';
-        const preview = extractPreview(item);
+        const preview = U.extractErrorPreview(
+          item.responseBody,
+          item.error,
+          item.success,
+        );
         const previewClass = preview.isEmpty
           ? 'is-empty'
           : preview.isError
@@ -3816,39 +3964,39 @@ function initWebhookHistory() {
           ? `<span class="wh-payment-tag">فاکتور #${Number(item.payment.invoiceNumber).toLocaleString('fa-IR')}</span>`
           : '';
 
-        const mainRow = `<tr class="wh-row ${isExpanded ? 'is-expanded' : ''}" data-wh-id="${escapeText(item.id)}">
+        const mainRow = `<tr class="wh-row ${isExpanded ? 'is-expanded' : ''}" data-wh-id="${U.escapeText(item.id)}">
           <td>
             <span class="wh-status-badge ${item.success ? 'is-success' : 'is-failed'}">
               <span class="wh-status-dot"></span>
-              <span>${escapeText(statusLabel)}</span>
+              <span>${U.escapeText(statusLabel)}</span>
             </span>
           </td>
           <td>
             <div class="wh-form-cell">
-              <span class="wh-form-title" title="${escapeText(item.formTitle)}">${escapeText(item.formTitle)}</span>
+              <span class="wh-form-title" title="${U.escapeText(item.formTitle)}">${U.escapeText(item.formTitle)}</span>
               <div class="wh-form-sub">
                 <span>تلاش ${Number(item.attempt).toLocaleString('fa-IR')}</span>
                 <span>·</span>
-                <span>${escapeText(item.nodeTitle)}</span>
+                <span>${U.escapeText(item.nodeTitle)}</span>
                 ${paymentTag}
               </div>
             </div>
           </td>
           <td>
             <div class="wh-url-cell">
-              <span class="wh-method-badge ${methodClassName(method)}">${escapeText(method)}</span>
-              <code class="wh-url-text" dir="ltr" title="${escapeText(item.requestUrl)}">${escapeText(item.requestUrl)}</code>
-              <button type="button" class="wh-icon-btn" title="کپی آدرس" aria-label="کپی آدرس" data-wh-copy="url" data-wh-id="${escapeText(item.id)}">
+              <span class="wh-method-badge ${U.methodClassName(method)}">${U.escapeText(method)}</span>
+              <code class="wh-url-text" dir="ltr" title="${U.escapeText(item.requestUrl)}">${U.escapeText(item.requestUrl)}</code>
+              <button type="button" class="wh-icon-btn" title="کپی آدرس" aria-label="کپی آدرس" data-wh-copy="url" data-wh-id="${U.escapeText(item.id)}">
                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
               </button>
             </div>
           </td>
           <td class="wh-cell-preview">
-            <span class="wh-preview-text ${previewClass}" title="${escapeText(preview.text)}">${escapeText(preview.text)}</span>
+            <span class="wh-preview-text ${previewClass}" title="${U.escapeText(preview.text)}">${U.escapeText(preview.text)}</span>
           </td>
           <td>
             <div class="wh-time-cell">
-              <span class="wh-time-main">${escapeText(formatJalaliTime(item.createdAt))}</span>
+              <span class="wh-time-main">${U.escapeText(U.formatJalaliTime(item.createdAt))}</span>
               <span class="wh-time-latency">${
                 item.durationMs !== null && item.durationMs !== undefined
                   ? `${Number(item.durationMs).toLocaleString('fa-IR')} میلی‌ثانیه`
@@ -3868,38 +4016,6 @@ function initWebhookHistory() {
         return mainRow + renderDetailRow(item, isExpanded);
       })
       .join('');
-  };
-
-  const renderPagination = (total, currentPage, totalPages) => {
-    if (!total) {
-      pagination.innerHTML = '';
-      return;
-    }
-    const pages = [];
-    const start = Math.max(1, currentPage - 2);
-    const end = Math.min(totalPages, currentPage + 2);
-    if (start > 1) {
-      pages.push(1);
-      if (start > 2) pages.push('...');
-    }
-    for (let i = start; i <= end; i += 1) pages.push(i);
-    if (end < totalPages) {
-      if (end < totalPages - 1) pages.push('...');
-      pages.push(totalPages);
-    }
-
-    const pageButtons = pages
-      .map((p) =>
-        p === '...'
-          ? '<span>…</span>'
-          : `<button type="button" data-page="${p}" class="${p === currentPage ? 'is-active' : ''}">${p.toLocaleString('fa-IR')}</button>`,
-      )
-      .join('');
-
-    pagination.innerHTML = `<button type="button" data-page="${currentPage - 1}" ${currentPage <= 1 ? 'disabled' : ''}>قبلی</button>
-      ${pageButtons}
-      <button type="button" data-page="${currentPage + 1}" ${currentPage >= totalPages ? 'disabled' : ''}>بعدی</button>
-      <span>صفحه ${currentPage.toLocaleString('fa-IR')} از ${totalPages.toLocaleString('fa-IR')}</span>`;
   };
 
   async function load(nextPage = page) {
@@ -3926,7 +4042,7 @@ function initWebhookHistory() {
 
       renderStats(data.stats, rows);
       renderRows(rows);
-      renderPagination(total, page, totalPages);
+      pagination.innerHTML = U.renderPaginationHtml(total, page, totalPages);
     } catch (error) {
       message.textContent =
         error instanceof Error
@@ -3941,6 +4057,7 @@ function initWebhookHistory() {
   body.addEventListener('click', (event) => {
     const copyBtn = event.target.closest('[data-wh-copy]');
     if (copyBtn) {
+      event.preventDefault();
       event.stopPropagation();
       const kind = copyBtn.getAttribute('data-wh-copy');
       const id = copyBtn.getAttribute('data-wh-id');
@@ -3948,14 +4065,17 @@ function initWebhookHistory() {
       if (!item) return;
 
       if (kind === 'url') {
-        void copyText(item.requestUrl, 'آدرس وب‌هوک کپی شد');
+        void U.copyText(item.requestUrl, 'آدرس وب‌هوک کپی شد');
       } else if (kind === 'submission') {
-        void copyText(item.submissionId, 'شناسه لید کپی شد');
+        void U.copyText(item.submissionId, 'شناسه لید کپی شد');
+      } else if (kind === 'requestBody' && item.requestBody) {
+        const formatted = U.parsePrettyBody(item.requestBody).formatted;
+        void U.copyText(formatted, 'بدنه درخواست کپی شد');
       } else if (kind === 'body') {
-        const formatted = parsePrettyBody(item.responseBody).formatted;
-        void copyText(formatted, 'بدنه پاسخ کپی شد');
+        const formatted = U.parsePrettyBody(item.responseBody).formatted;
+        void U.copyText(formatted, 'بدنه پاسخ کپی شد');
       } else if (kind === 'headers' && item.responseHeaders) {
-        void copyText(
+        void U.copyText(
           JSON.stringify(item.responseHeaders, null, 2),
           'هدرهای پاسخ کپی شد',
         );
@@ -3963,30 +4083,10 @@ function initWebhookHistory() {
       return;
     }
 
-    if (event.target.closest('a')) return;
+    if (event.target.closest('a, summary, button:not(.wh-expand-btn)')) return;
 
     const row = event.target.closest('tr.wh-row[data-wh-id]');
-    if (!row) return;
-    const id = row.getAttribute('data-wh-id');
-    if (!id) return;
-
-    const detailRow = row.nextElementSibling;
-    const expandBtn = row.querySelector('.wh-expand-btn');
-    const shouldExpand = !expandedIds.has(id);
-
-    if (shouldExpand) {
-      expandedIds.add(id);
-    } else {
-      expandedIds.delete(id);
-    }
-
-    row.classList.toggle('is-expanded', shouldExpand);
-    if (expandBtn) {
-      expandBtn.setAttribute('aria-expanded', shouldExpand ? 'true' : 'false');
-    }
-    if (detailRow && detailRow.getAttribute('data-wh-detail-for') === id) {
-      detailRow.hidden = !shouldExpand;
-    }
+    if (row) U.toggleExpandedRow(row, expandedIds);
   });
 
   if (statusTabs) {
@@ -4035,6 +4135,611 @@ function initWebhookHistory() {
 }
 
 document.addEventListener('DOMContentLoaded', initWebhookHistory);
+
+function initFailedWebhooks() {
+  const root = document.querySelector('.failed-webhooks');
+  if (!root) return;
+
+  const U = WebhookInspectorUtils;
+  const endpoint =
+    root.getAttribute('data-endpoint') || '/spadmin/api/failed-webhooks';
+  const exportBase =
+    root.getAttribute('data-export-base') ||
+    '/spadmin/failed-webhooks/export/excel';
+  const body = document.getElementById('fw-body');
+  const count = document.getElementById('fw-count');
+  const message = document.getElementById('fw-message');
+  const pagination = document.getElementById('fw-pagination');
+  const refreshButton = document.getElementById('fw-refresh');
+  const exportLink = document.getElementById('fw-export');
+  const typeTabs = root.querySelector('.wh-status-tabs');
+  const formSelect = document.getElementById('fw-filter-form');
+  const searchInput = document.getElementById('fw-filter-search');
+  const pageSizeSelect = document.getElementById('fw-page-size');
+
+  const statTotal = document.getElementById('fw-stat-total');
+  const statPayment = document.getElementById('fw-stat-payment');
+  const statLeadMeta = document.getElementById('fw-stat-lead-meta');
+  const statForms = document.getElementById('fw-stat-forms');
+  const statAttempts = document.getElementById('fw-stat-attempts');
+
+  const initialParams = new URLSearchParams(window.location.search);
+  const initialType = initialParams.get('type') || '';
+
+  let page = 1;
+  let pageSize = Number(pageSizeSelect?.value || 20) || 20;
+  let type =
+    initialType === 'payment' || initialType === 'lead' ? initialType : '';
+  let formId = initialParams.get('formId') || '';
+  let q = initialParams.get('q') || '';
+  let searchTimer = null;
+  let autoExpandedInitialSearch = false;
+  const expandedIds = new Set();
+  const itemsById = new Map();
+  const retryingIds = new Set();
+
+  if (typeTabs && type) {
+    typeTabs
+      .querySelectorAll('.wh-tab-btn')
+      .forEach((b) =>
+        b.classList.toggle(
+          'is-active',
+          (b.getAttribute('data-type') || '') === type,
+        ),
+      );
+  }
+  if (formSelect && formId) {
+    formSelect.value = formId;
+    if (formSelect.tomselect) formSelect.tomselect.setValue(formId, true);
+  }
+  if (searchInput && q) {
+    searchInput.value = q;
+  }
+
+  const retryIconSvg =
+    '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>';
+
+  const renderRetryButtonHtml = (id, isRetrying) =>
+    `<button type="button" class="fw-retry-btn ${isRetrying ? 'is-loading' : ''}" data-fw-retry="${U.escapeText(id)}"${isRetrying ? ' disabled' : ''}>
+      ${retryIconSvg}
+      <span>${isRetrying ? 'در حال ارسال...' : 'تلاش مجدد'}</span>
+    </button>`;
+
+  const buildFilterQuery = (includePaging = true) => {
+    const params = new URLSearchParams();
+    if (includePaging) {
+      params.set('page', String(page));
+      params.set('pageSize', String(pageSize));
+    }
+    if (type) params.set('type', type);
+    if (formId) params.set('formId', formId);
+    if (q) params.set('q', q);
+    return params.toString();
+  };
+
+  const syncExportHref = () => {
+    if (!exportLink) return;
+    const qs = buildFilterQuery(false);
+    exportLink.href = qs ? `${exportBase}?${qs}` : exportBase;
+  };
+
+  const renderStats = (stats) => {
+    const total = stats?.total ?? 0;
+    const paymentCount = stats?.paymentCount ?? 0;
+    const leadCount = stats?.leadCount ?? 0;
+    const formsCount = stats?.affectedFormsCount ?? 0;
+    const totalAttempts = stats?.totalAttempts ?? 0;
+
+    if (statTotal) statTotal.textContent = total.toLocaleString('fa-IR');
+    if (statPayment)
+      statPayment.textContent = paymentCount.toLocaleString('fa-IR');
+    if (statLeadMeta)
+      statLeadMeta.textContent = `فرم عادی: ${leadCount.toLocaleString('fa-IR')} مورد`;
+    if (statForms) statForms.textContent = formsCount.toLocaleString('fa-IR');
+    if (statAttempts)
+      statAttempts.textContent = totalAttempts.toLocaleString('fa-IR');
+  };
+
+  const renderDetailRow = (item, isExpanded) => {
+    const latest = item.latestInvocation;
+    const method = String(item.requestMethod || 'POST').toUpperCase();
+    const requestUrl = latest?.requestUrl || '';
+    const requestBodyInfo = U.parsePrettyBody(latest?.requestBody);
+    const hasRequestBody = Boolean(requestBodyInfo.formatted);
+    const requestBadge = hasRequestBody
+      ? requestBodyInfo.isJson
+        ? 'JSON'
+        : 'TEXT'
+      : method === 'GET'
+        ? 'GET'
+        : 'EMPTY';
+    const payloadInfo = U.parsePrettyBody(item.payload);
+    const hasPayload = Boolean(payloadInfo.formatted);
+    const payloadBadge = hasPayload
+      ? payloadInfo.isJson
+        ? 'JSON'
+        : 'TEXT'
+      : 'EMPTY';
+    const defaultTab = hasRequestBody ? 'request' : 'payload';
+    const responseInfo = U.parsePrettyBody(latest?.responseBody);
+    const headerEntries = U.extractHeaderEntries(latest?.responseHeaders);
+    const isRetrying = retryingIds.has(item.id);
+
+    const requestBodyPaneHtml = U.renderCodePaneBody(
+      requestBodyInfo,
+      method === 'GET'
+        ? 'درخواست‌های GET بدنه ندارند (پارامترها در آدرس URL ارسال شده‌اند).'
+        : 'بدنه درخواست برای این فراخوانی ثبت نشده است (پس از تلاش مجدد ثبت می‌شود).',
+    );
+    const payloadPaneHtml = U.renderCodePaneBody(
+      payloadInfo,
+      'اطلاعات ورودی لید خالی است.',
+    );
+    const responsePaneHtml = U.renderCodePaneBody(
+      responseInfo,
+      latest
+        ? 'بدنه‌ای از سرور مقصد دریافت نشد.'
+        : 'هنوز فراخوانی وب‌هوک برای این لید ثبت نشده است.',
+    );
+    const headersDisclosure =
+      headerEntries.length > 0
+        ? `<details class="fw-headers-disclosure">
+            <summary class="fw-headers-summary">
+              <span class="fw-headers-summary-title">
+                <svg class="fw-headers-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
+                <span>هدرهای پاسخ سرور</span>
+                <span class="wh-pane-badge">${headerEntries.length.toLocaleString('fa-IR')} هدر</span>
+              </span>
+              <button type="button" class="wh-copy-btn" data-fw-copy="headers" data-fw-id="${U.escapeText(item.id)}">کپی هدرها</button>
+            </summary>
+            <div class="fw-headers-body">${U.renderHeadersTableHtml(headerEntries)}</div>
+          </details>`
+        : '';
+
+    const paymentChips = item.payment
+      ? (() => {
+          const p = item.payment;
+          const productLabel = [
+            p.productTitle,
+            p.productSku ? `SKU: ${p.productSku}` : null,
+          ]
+            .filter(Boolean)
+            .join(' · ');
+          return `<span class="wh-meta-chip">فاکتور: <strong>#${Number(p.invoiceNumber).toLocaleString('fa-IR')}</strong></span>
+            <span class="wh-meta-chip">مبلغ: <strong>${Number(p.amount || 0).toLocaleString('fa-IR')} تومان</strong></span>
+            ${productLabel ? `<span class="wh-meta-chip">محصول: <strong>${U.escapeText(productLabel)}</strong></span>` : ''}
+            ${
+              p.refId
+                ? `<span class="wh-meta-chip">کد رهگیری: <code dir="ltr">${U.escapeText(p.refId)}</code> <button type="button" class="wh-copy-btn" data-fw-copy="refId" data-fw-id="${U.escapeText(item.id)}" style="padding: 0.12rem 0.45rem; font-size: 0.7rem;">کپی</button></span>`
+                : ''
+            }`;
+        })()
+      : '';
+
+    const errorBanner = item.lastError
+      ? `<div class="wh-inspector-error">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+          <span>${U.escapeText(item.lastError)}</span>
+        </div>`
+      : '';
+
+    return `<tr class="wh-detail-row" data-wh-detail-for="${U.escapeText(item.id)}"${isExpanded ? '' : ' hidden'}>
+      <td colspan="6">
+        <div class="wh-inspector">
+          <div class="wh-inspector-url-bar">
+            <span class="wh-method-badge ${U.methodClassName(method)}">${U.escapeText(method)}</span>
+            <span class="wh-inspector-url-label">آدرس مقصد:</span>
+            <code class="wh-inspector-url-code" dir="ltr">${requestUrl ? U.escapeText(requestUrl) : 'ثبت نشده'}</code>
+            ${
+              requestUrl
+                ? `<button type="button" class="wh-copy-btn" data-fw-copy="url" data-fw-id="${U.escapeText(item.id)}">کپی آدرس</button>`
+                : ''
+            }
+            ${renderRetryButtonHtml(item.id, isRetrying)}
+          </div>
+
+          <div class="wh-inspector-meta">
+            <span class="wh-meta-chip">
+              لید: <code dir="ltr">${U.escapeText(item.id)}</code>
+              <button type="button" class="wh-copy-btn" data-fw-copy="submission" data-fw-id="${U.escapeText(item.id)}" style="padding: 0.12rem 0.45rem; font-size: 0.7rem;">کپی</button>
+            </span>
+            <span class="wh-meta-chip">تلاش‌ها: <strong>${Number(item.attempts || 0).toLocaleString('fa-IR')} بار</strong></span>
+            <span class="wh-meta-chip">نود: <strong>${U.escapeText(item.nodeTitle)}</strong></span>
+            <span class="wh-meta-chip">وضعیت HTTP: <strong>${latest?.responseStatus ? U.escapeText(latest.responseStatus) : '—'}</strong></span>
+            <span class="wh-meta-chip">زمان پاسخ: <strong>${latest?.durationMs !== null && latest?.durationMs !== undefined ? `${Number(latest.durationMs).toLocaleString('fa-IR')} ms` : '—'}</strong></span>
+            ${paymentChips}
+            <a class="wh-meta-action is-info" href="/spadmin/developers/webhook-history?q=${encodeURIComponent(item.id)}">مشاهده تاریخچه تلاش‌ها</a>
+          </div>
+
+          ${errorBanner}
+
+          <div class="wh-inspector-grid fw-inspector-grid">
+            <section class="wh-pane" data-fw-tab-pane>
+              <div class="wh-pane-header">
+                <div class="wh-pane-title">
+                  <div class="fw-pane-tabs" role="tablist">
+                    <button type="button" role="tab" aria-selected="${defaultTab === 'request' ? 'true' : 'false'}" class="fw-pane-tab ${defaultTab === 'request' ? 'is-active' : ''}" data-fw-pane-tab="request" data-fw-tab-badge="${U.escapeText(requestBadge)}" data-fw-tab-has-copy="${hasRequestBody ? '1' : ''}">بدنه درخواست</button>
+                    <button type="button" role="tab" aria-selected="${defaultTab === 'payload' ? 'true' : 'false'}" class="fw-pane-tab ${defaultTab === 'payload' ? 'is-active' : ''}" data-fw-pane-tab="payload" data-fw-tab-badge="${U.escapeText(payloadBadge)}" data-fw-tab-has-copy="${hasPayload ? '1' : ''}">اطلاعات لید</button>
+                  </div>
+                  <span class="wh-pane-badge" data-fw-pane-badge>${U.escapeText(defaultTab === 'request' ? requestBadge : payloadBadge)}</span>
+                </div>
+                <button type="button" class="wh-copy-btn" data-fw-pane-copy-btn data-fw-copy="${defaultTab === 'request' ? 'requestBody' : 'payload'}" data-fw-id="${U.escapeText(item.id)}"${(defaultTab === 'request' ? hasRequestBody : hasPayload) ? '' : ' hidden'}>${defaultTab === 'request' ? 'کپی بدنه' : 'کپی لید'}</button>
+              </div>
+              <div class="wh-pane-body" data-fw-pane-panel="request"${defaultTab === 'request' ? '' : ' hidden'}>${requestBodyPaneHtml}</div>
+              <div class="wh-pane-body" data-fw-pane-panel="payload"${defaultTab === 'payload' ? '' : ' hidden'}>${payloadPaneHtml}</div>
+            </section>
+
+            <section class="wh-pane">
+              <div class="wh-pane-header">
+                <div class="wh-pane-title">
+                  <span>آخرین پاسخ سرور</span>
+                  <span class="wh-pane-badge">${responseInfo.formatted ? (responseInfo.isJson ? 'JSON' : 'TEXT') : 'EMPTY'}</span>
+                  ${
+                    latest?.responseStatus
+                      ? `<span class="wh-status-badge is-failed" style="padding: 0.12rem 0.5rem; font-size: 0.7rem;">HTTP ${U.escapeText(latest.responseStatus)}</span>`
+                      : ''
+                  }
+                </div>
+                ${
+                  responseInfo.formatted
+                    ? `<button type="button" class="wh-copy-btn" data-fw-copy="response" data-fw-id="${U.escapeText(item.id)}">کپی پاسخ</button>`
+                    : ''
+                }
+              </div>
+              <div class="wh-pane-body">${responsePaneHtml}</div>
+              ${headersDisclosure}
+            </section>
+          </div>
+        </div>
+      </td>
+    </tr>`;
+  };
+
+  const renderRows = (rows) => {
+    itemsById.clear();
+    if (!rows.length) {
+      const hasFilter = Boolean(type || formId || q);
+      body.innerHTML = hasFilter
+        ? `<tr><td colspan="6">
+            <div class="fw-empty-state">
+              <div class="fw-empty-icon is-search">
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+              </div>
+              <h3 class="fw-empty-title">هیچ خطای وب‌هوکی با این فیلتر یافت نشد</h3>
+              <p class="fw-empty-desc">فیلترهای فرم، نوع ارسال یا عبارت جستجو را تغییر دهید یا پاک کنید.</p>
+              <button type="button" class="btn btn-secondary" data-fw-reset-filters>پاک کردن فیلترها</button>
+            </div>
+          </td></tr>`
+        : `<tr><td colspan="6">
+            <div class="fw-empty-state">
+              <div class="fw-empty-icon">
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg>
+              </div>
+              <h3 class="fw-empty-title">هیچ خطای وب‌هوکی وجود ندارد</h3>
+              <p class="fw-empty-desc">همه لیدها و سفارش‌های پرداخت آنلاین با موفقیت به مقصد ارسال شده‌اند.</p>
+            </div>
+          </td></tr>`;
+      return;
+    }
+
+    if (!autoExpandedInitialSearch) {
+      autoExpandedInitialSearch = true;
+      if (q && rows.length === 1) {
+        expandedIds.add(rows[0].id);
+      }
+    }
+
+    body.innerHTML = rows
+      .map((item) => {
+        itemsById.set(item.id, item);
+        const isExpanded = expandedIds.has(item.id);
+        const latest = item.latestInvocation;
+        const httpStatus = latest?.responseStatus;
+        const statusLabel = httpStatus ? `HTTP ${httpStatus}` : 'خطا';
+        const preview = U.extractErrorPreview(
+          latest?.responseBody,
+          item.lastError,
+          false,
+          'جزئیات خطا ثبت نشده است',
+        );
+
+        let secondaryText = '';
+        let secondaryLtr = false;
+        if (item.lastError && item.lastError !== preview.text) {
+          secondaryText = item.lastError;
+        } else if (latest?.requestUrl) {
+          secondaryText = latest.requestUrl;
+          secondaryLtr = true;
+        } else if (item.formKey) {
+          secondaryText = `کلید فرم: ${item.formKey}`;
+        }
+
+        const paymentTag = item.payment
+          ? `<span class="wh-payment-tag">پرداخت آنلاین · فاکتور #${Number(item.payment.invoiceNumber).toLocaleString('fa-IR')}</span>`
+          : '';
+
+        const mainRow = `<tr class="wh-row ${isExpanded ? 'is-expanded' : ''}" data-wh-id="${U.escapeText(item.id)}">
+          <td>
+            <div class="fw-status-cell">
+              <span class="wh-status-badge is-failed">
+                <span class="wh-status-dot"></span>
+                <span>${U.escapeText(statusLabel)}</span>
+              </span>
+              <span class="fw-attempts-sub">${Number(item.attempts || 0).toLocaleString('fa-IR')} تلاش ناموفق</span>
+            </div>
+          </td>
+          <td>
+            <div class="wh-form-cell">
+              <span class="wh-form-title" title="${U.escapeText(item.formTitle)}">${U.escapeText(item.formTitle)}</span>
+              <div class="wh-form-sub">
+                <span>${U.escapeText(item.nodeTitle)}</span>
+                ${paymentTag}
+              </div>
+            </div>
+          </td>
+          <td>
+            <div class="fw-error-cell">
+              <span class="fw-error-primary" title="${U.escapeText(preview.text)}">${U.escapeText(preview.text)}</span>
+              ${
+                secondaryText
+                  ? `<span class="fw-error-secondary"${secondaryLtr ? ' dir="ltr"' : ''} title="${U.escapeText(secondaryText)}">${U.escapeText(secondaryText)}</span>`
+                  : ''
+              }
+            </div>
+          </td>
+          <td class="fw-cell-time">
+            <div class="wh-time-cell">
+              <span class="wh-time-main">${U.escapeText(U.formatJalaliTime(item.updatedAt))}</span>
+              <span class="wh-time-latency">ثبت: ${U.escapeText(U.formatJalaliTime(item.createdAt))}</span>
+            </div>
+          </td>
+          <td class="fw-actions-cell">
+            ${renderRetryButtonHtml(item.id, retryingIds.has(item.id))}
+          </td>
+          <td class="wh-expand-cell">
+            <button type="button" class="wh-expand-btn" aria-expanded="${isExpanded ? 'true' : 'false'}" aria-label="نمایش جزئیات">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
+            </button>
+          </td>
+        </tr>`;
+
+        return mainRow + renderDetailRow(item, isExpanded);
+      })
+      .join('');
+  };
+
+  async function load(nextPage = page) {
+    page = nextPage;
+    syncExportHref();
+    refreshButton.disabled = true;
+    message.textContent = 'در حال بروزرسانی...';
+    message.classList.remove('error');
+    try {
+      const qs = buildFilterQuery(true);
+      const response = await fetch(`${endpoint}?${qs}`, {
+        headers: { Accept: 'application/json' },
+      });
+      if (!response.ok) throw new Error('دریافت لیست خطاهای وب‌هوک ناموفق بود');
+      const data = await response.json();
+      const rows = data.items || [];
+      const total = data.pagination?.total ?? 0;
+      const totalPages = data.pagination?.totalPages ?? 1;
+
+      count.textContent = `${total.toLocaleString('fa-IR')} مورد`;
+      message.textContent = rows.length
+        ? 'برای مشاهده اطلاعات کامل لید و آخرین پاسخ سرور، روی هر ردیف کلیک کنید.'
+        : 'موردی مطابق فیلتر انتخابی یافت نشد.';
+
+      renderStats(data.stats);
+      renderRows(rows);
+      pagination.innerHTML = U.renderPaginationHtml(total, page, totalPages);
+    } catch (error) {
+      message.textContent =
+        error instanceof Error
+          ? error.message
+          : 'دریافت لیست خطاهای وب‌هوک ناموفق بود';
+      message.classList.add('error');
+    } finally {
+      refreshButton.disabled = false;
+    }
+  }
+
+  body.addEventListener('click', (event) => {
+    const resetBtn = event.target.closest('[data-fw-reset-filters]');
+    if (resetBtn) {
+      type = '';
+      formId = '';
+      q = '';
+      if (typeTabs) {
+        typeTabs
+          .querySelectorAll('.wh-tab-btn')
+          .forEach((b) =>
+            b.classList.toggle('is-active', !b.getAttribute('data-type')),
+          );
+      }
+      if (formSelect) {
+        formSelect.value = '';
+        if (formSelect.tomselect) formSelect.tomselect.setValue('', true);
+      }
+      if (searchInput) searchInput.value = '';
+      void load(1);
+      return;
+    }
+
+    const copyBtn = event.target.closest('[data-fw-copy]');
+    if (copyBtn) {
+      event.preventDefault();
+      event.stopPropagation();
+      const kind = copyBtn.getAttribute('data-fw-copy');
+      const id = copyBtn.getAttribute('data-fw-id');
+      const item = id ? itemsById.get(id) : null;
+      if (!item) return;
+
+      const latest = item.latestInvocation;
+      if (kind === 'url' && latest?.requestUrl) {
+        void U.copyText(latest.requestUrl, 'آدرس وب‌هوک کپی شد');
+      } else if (kind === 'submission') {
+        void U.copyText(item.id, 'شناسه لید کپی شد');
+      } else if (kind === 'refId' && item.payment?.refId) {
+        void U.copyText(item.payment.refId, 'کد رهگیری کپی شد');
+      } else if (kind === 'requestBody' && latest?.requestBody) {
+        const formatted = U.parsePrettyBody(latest.requestBody).formatted;
+        void U.copyText(formatted, 'بدنه درخواست کپی شد');
+      } else if (kind === 'payload') {
+        const formatted = U.parsePrettyBody(item.payload).formatted;
+        void U.copyText(formatted, 'اطلاعات لید کپی شد');
+      } else if (kind === 'response' && latest?.responseBody) {
+        const formatted = U.parsePrettyBody(latest.responseBody).formatted;
+        void U.copyText(formatted, 'پاسخ سرور کپی شد');
+      } else if (kind === 'headers' && latest?.responseHeaders) {
+        void U.copyText(
+          JSON.stringify(latest.responseHeaders, null, 2),
+          'هدرهای پاسخ کپی شد',
+        );
+      }
+      return;
+    }
+
+    const paneTabBtn = event.target.closest('[data-fw-pane-tab]');
+    if (paneTabBtn) {
+      event.stopPropagation();
+      const targetTab = paneTabBtn.getAttribute('data-fw-pane-tab');
+      const pane = paneTabBtn.closest('[data-fw-tab-pane]');
+      if (!pane || !targetTab) return;
+
+      pane.querySelectorAll('[data-fw-pane-tab]').forEach((btn) => {
+        const active = btn === paneTabBtn;
+        btn.classList.toggle('is-active', active);
+        btn.setAttribute('aria-selected', active ? 'true' : 'false');
+      });
+      pane.querySelectorAll('[data-fw-pane-panel]').forEach((panel) => {
+        panel.hidden = panel.getAttribute('data-fw-pane-panel') !== targetTab;
+      });
+
+      const badgeEl = pane.querySelector('[data-fw-pane-badge]');
+      if (badgeEl) {
+        badgeEl.textContent =
+          paneTabBtn.getAttribute('data-fw-tab-badge') || '';
+      }
+      const paneCopyBtn = pane.querySelector('[data-fw-pane-copy-btn]');
+      if (paneCopyBtn) {
+        const hasCopy = Boolean(
+          paneTabBtn.getAttribute('data-fw-tab-has-copy'),
+        );
+        paneCopyBtn.hidden = !hasCopy;
+        paneCopyBtn.setAttribute(
+          'data-fw-copy',
+          targetTab === 'request' ? 'requestBody' : 'payload',
+        );
+        paneCopyBtn.textContent =
+          targetTab === 'request' ? 'کپی بدنه' : 'کپی لید';
+      }
+      return;
+    }
+
+    const retryBtn = event.target.closest('[data-fw-retry]');
+    if (retryBtn) {
+      event.stopPropagation();
+      const id = retryBtn.getAttribute('data-fw-retry');
+      if (!id || retryingIds.has(id)) return;
+      if (!window.confirm('آیا از ارسال مجدد این وب‌هوک اطمینان دارید؟')) {
+        return;
+      }
+
+      retryingIds.add(id);
+      root
+        .querySelectorAll(`[data-fw-retry="${CSS.escape(id)}"]`)
+        .forEach((btn) => {
+          btn.disabled = true;
+          btn.classList.add('is-loading');
+          const label = btn.querySelector('span');
+          if (label) label.textContent = 'در حال ارسال...';
+        });
+
+      void (async () => {
+        try {
+          const res = await fetch(
+            `/spadmin/failed-webhooks/${encodeURIComponent(id)}/retry`,
+            {
+              method: 'POST',
+              headers: {
+                Accept: 'application/json',
+                'X-Requested-With': 'XMLHttpRequest',
+              },
+            },
+          );
+          const payload = await res.json().catch(() => ({}));
+          if (!res.ok || payload.success === false) {
+            throw new Error(payload.error || 'ارسال مجدد وب‌هوک ناموفق بود');
+          }
+          showToast(payload.message || 'وب‌هوک با موفقیت ارسال شد', 'success');
+          expandedIds.delete(id);
+          retryingIds.delete(id);
+          const nextPage = itemsById.size <= 1 && page > 1 ? page - 1 : page;
+          await load(nextPage);
+        } catch (err) {
+          retryingIds.delete(id);
+          const errMsg =
+            err instanceof Error ? err.message : 'ارسال مجدد ناموفق بود';
+          showToast(`ارسال مجدد ناموفق بود: ${errMsg}`, 'error');
+          await load(page);
+        }
+      })();
+      return;
+    }
+
+    if (event.target.closest('a, summary, button:not(.wh-expand-btn)')) return;
+
+    const row = event.target.closest('tr.wh-row[data-wh-id]');
+    if (row) U.toggleExpandedRow(row, expandedIds);
+  });
+
+  if (typeTabs) {
+    typeTabs.addEventListener('click', (event) => {
+      const btn = event.target.closest('.wh-tab-btn');
+      if (!btn) return;
+      type = btn.getAttribute('data-type') || '';
+      typeTabs
+        .querySelectorAll('.wh-tab-btn')
+        .forEach((b) => b.classList.toggle('is-active', b === btn));
+      void load(1);
+    });
+  }
+
+  if (formSelect) {
+    formSelect.addEventListener('change', () => {
+      formId = formSelect.value || '';
+      void load(1);
+    });
+  }
+
+  if (pageSizeSelect) {
+    pageSizeSelect.addEventListener('change', () => {
+      pageSize = Number(pageSizeSelect.value || 20) || 20;
+      void load(1);
+    });
+  }
+
+  if (searchInput) {
+    searchInput.addEventListener('input', () => {
+      window.clearTimeout(searchTimer);
+      searchTimer = window.setTimeout(() => {
+        q = searchInput.value.trim();
+        void load(1);
+      }, 300);
+    });
+  }
+
+  refreshButton.addEventListener('click', () => void load(page));
+  pagination.addEventListener('click', (event) => {
+    const button = event.target.closest('button[data-page]');
+    if (button && !button.disabled) void load(Number(button.dataset.page));
+  });
+
+  void load(1);
+}
+
+document.addEventListener('DOMContentLoaded', initFailedWebhooks);
 
 // =====================================================================
 //  TomSelect (استخراج سراسری select‌ها به Tom Select)

@@ -141,6 +141,7 @@ describe('WebhookService', () => {
     expect(inv.requestUrl).toBe(
       'https://crm.example.com/orders?invoice=105&api_key=%5Bredacted%5D',
     );
+    expect(inv.requestBody).toBe('{"invoice":105,"mobile":"09123456789"}');
     expect(inv.requestUrl).not.toContain('user:pass');
     expect(inv.requestUrl).not.toContain('#frag');
     expect(inv.requestUrl).not.toContain('Webhook URL omitted');
@@ -204,6 +205,7 @@ describe('WebhookService', () => {
     expect(inv.responseStatus).toBe(422);
     expect(inv.error).toBe('Webhook request failed (HTTP 422)');
     expect(inv.requestUrl).toBe('https://crm.example.com/orders?invoice=105');
+    expect(inv.requestBody).toBe('{"invoice":105,"mobile":"09123456789"}');
     expect(String(inv.responseBody)).toContain('Invalid invoice payload');
     expect(String(inv.responseBody)).not.toContain('super-secret-token-123');
     expect(inv.responseHeaders).toEqual({
@@ -242,6 +244,7 @@ describe('WebhookService', () => {
     expect(recordedInvocations).toHaveLength(1);
     const inv = recordedInvocations[0];
     expect(inv.requestUrl).toBe('https://crm.example.com/orders?invoice=105');
+    expect(inv.requestBody).toBe('{"invoice":105,"mobile":"09123456789"}');
     expect(inv.responseBody).toBe('{"created":true,"orderId":9001}');
     expect(inv.responseHeaders).toEqual({
       'content-type': 'application/json',
@@ -495,6 +498,141 @@ describe('WebhookService', () => {
     expect(recordedInvocations[0].responseHeaders).toEqual({
       'content-type': 'application/json',
       'x-meta': 'valwithnul',
+    });
+  });
+
+  it('records serialized default payment JSON when webhookBodyTemplate is omitted', async () => {
+    axiosMock.mockResolvedValueOnce({
+      status: 200,
+      data: { ok: true },
+      headers: { 'content-type': 'application/json' },
+    });
+
+    await service.dispatch(
+      {
+        ...baseForm,
+        webhookUrl: 'https://crm.example.com/orders',
+        webhookBodyTemplate: null,
+      },
+      baseSubmission,
+    );
+
+    expect(recordedInvocations).toHaveLength(1);
+    const recordedBody = JSON.parse(
+      String(recordedInvocations[0].requestBody),
+    ) as {
+      formKey: string;
+      submissionId: string;
+      payload: Record<string, unknown>;
+      payment: { invoiceNumber: number; refId: string; amount: number };
+    };
+    expect(recordedBody.formKey).toBe('sale_form');
+    expect(recordedBody.submissionId).toBe('sub-1');
+    expect(recordedBody.payload).toEqual({ mobile: '09123456789' });
+    expect(recordedBody.payment).toMatchObject({
+      invoiceNumber: 105,
+      refId: '2168142160',
+      amount: 250000,
+    });
+  });
+
+  it('records null requestBody for GET webhooks', async () => {
+    axiosMock.mockResolvedValueOnce({
+      status: 200,
+      data: { ok: true },
+      headers: { 'content-type': 'application/json' },
+    });
+
+    await service.dispatch(
+      {
+        ...baseForm,
+        webhookUrl: 'https://crm.example.com/orders?invoice=$invoice_id$',
+        webhookMethod: 'GET',
+      },
+      baseSubmission,
+    );
+
+    expect(recordedInvocations).toHaveLength(1);
+    expect(recordedInvocations[0].requestBody).toBeNull();
+  });
+
+  it('scrubs secrets, strips NUL bytes, and truncates long requestBody values', async () => {
+    axiosMock.mockResolvedValueOnce({
+      status: 200,
+      data: { ok: true },
+      headers: { 'content-type': 'application/json' },
+    });
+
+    const longPadding = 'x'.repeat(10_200);
+    await service.dispatch(
+      {
+        ...baseForm,
+        webhookUrl: 'https://crm.example.com/orders',
+        webhookHeaders: {
+          ...baseForm.webhookHeaders,
+          'Content-Type': 'text/plain',
+        },
+        webhookBodyTemplate: '$note$',
+      },
+      {
+        ...baseSubmission,
+        payload: {
+          note: `bearer=super-secret-token-123\0-${longPadding}`,
+        },
+      },
+    );
+
+    expect(recordedInvocations).toHaveLength(1);
+    const recorded = String(recordedInvocations[0].requestBody);
+    expect(recorded).toContain('bearer=[redacted]-');
+    expect(recorded).not.toContain('super-secret-token-123');
+    expect(recorded).not.toContain('\0');
+    expect(recorded.endsWith('\n[truncated]')).toBe(true);
+    expect(recorded.length).toBeLessThanOrEqual(
+      10_000 + '\n[truncated]'.length,
+    );
+  });
+
+  it('records sanitized requestBody and error response on failed retryFailedWebhook', async () => {
+    prismaMock.formSubmission.findUnique.mockResolvedValueOnce({
+      ...baseSubmission,
+      webhookAttempts: 1,
+      form: {
+        ...baseForm,
+        paymentEnabled: true,
+        webhookUrl: 'https://crm.example.com/orders?invoice=$invoice_id$',
+      },
+    });
+
+    const errResponse: AxiosResponse = {
+      status: 400,
+      statusText: 'Bad Request',
+      data: { errors: { _: ['قیمت انتخاب شده مجاز نیست'] } },
+      headers: { 'content-type': 'application/json' },
+      config: { headers: new AxiosHeaders() },
+    };
+    axiosMock.mockRejectedValueOnce(
+      new AxiosError(
+        'Request failed with status code 400',
+        'ERR_BAD_REQUEST',
+        undefined,
+        undefined,
+        errResponse,
+      ),
+    );
+
+    await expect(service.retryFailedWebhook('sub-1')).rejects.toThrow(
+      'Webhook request failed (HTTP 400)',
+    );
+
+    expect(recordedInvocations).toHaveLength(1);
+    expect(recordedInvocations[0]).toMatchObject({
+      submissionId: 'sub-1',
+      attempt: 2,
+      success: false,
+      requestBody: '{"invoice":105,"mobile":"09123456789"}',
+      responseStatus: 400,
+      responseBody: '{"errors":{"_":["قیمت انتخاب شده مجاز نیست"]}}',
     });
   });
 });
