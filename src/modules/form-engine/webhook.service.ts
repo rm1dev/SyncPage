@@ -5,7 +5,7 @@ import {
   OnModuleInit,
 } from '@nestjs/common';
 import axios, { AxiosError } from 'axios';
-import { Payment, Prisma } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { isMaster } from '../../config/role';
 import {
@@ -25,6 +25,24 @@ import {
 } from './webhook-template';
 
 const PAYMENT_WEBHOOK_EVENT = 'form.payment.webhook';
+
+const NON_SECRET_HEADERS = new Set([
+  'accept',
+  'accept-charset',
+  'accept-encoding',
+  'accept-language',
+  'cache-control',
+  'content-language',
+  'content-type',
+  'origin',
+  'pragma',
+  'referer',
+  'user-agent',
+  'x-requested-with',
+]);
+
+const SENSITIVE_QUERY_PARAM_RE =
+  /(token|secret|pass|pwd|auth|key|sig|bearer|jwt|session|cookie)/i;
 
 type WebhookPayment = WebhookPaymentContext;
 
@@ -197,7 +215,7 @@ export class WebhookService implements OnModuleInit, OnModuleDestroy {
             webhookLastError: lastError,
           },
         })
-        .catch((e) =>
+        .catch(() =>
           this.logger.error('Failed to update submission webhook status'),
         );
     }
@@ -214,9 +232,10 @@ export class WebhookService implements OnModuleInit, OnModuleDestroy {
           columns?: Record<string, string>;
         } | null,
         sheetPayload,
-      ).catch((err) => {
+      ).catch((err: unknown) => {
+        const msg = err instanceof Error ? err.message : String(err);
         this.logger.error(
-          `Google Sheet sync error for form ${form.key}: ${err.message}`,
+          `Google Sheet sync error for form ${form.key}: ${msg}`,
         );
       });
     }
@@ -332,7 +351,8 @@ export class WebhookService implements OnModuleInit, OnModuleDestroy {
       webhookHeaders(configuredHeaders ?? {}),
       ctx,
     );
-    const confidential = Object.keys(custom).length > 0;
+    const customHeaderNames = Object.keys(custom);
+    const secretValues = this.extractSecretValues(custom);
     const headers = Object.fromEntries(
       Object.entries({
         'Content-Type': 'application/json',
@@ -360,13 +380,17 @@ export class WebhookService implements OnModuleInit, OnModuleDestroy {
           `${options.protocol}//${options.hostname}${options.port ? ':' + options.port : ''}`,
         );
         if (destination.origin !== new URL(resolvedUrl).origin) {
-          for (const key of Object.keys(options.headers || {})) {
+          const redirectHeaders = (options.headers || {}) as Record<
+            string,
+            unknown
+          >;
+          for (const key of Object.keys(redirectHeaders)) {
             if (
               Object.keys(custom).some(
                 (name) => name.toLowerCase() === key.toLowerCase(),
               )
             ) {
-              delete options.headers[key];
+              delete redirectHeaders[key];
             }
           }
         }
@@ -374,13 +398,18 @@ export class WebhookService implements OnModuleInit, OnModuleDestroy {
     });
 
     return {
-      requestUrl: this.safeUrl(resolvedUrl, confidential),
+      requestUrl: this.safeUrl(resolvedUrl, secretValues),
       success: true,
       responseStatus: response.status,
-      responseBody: confidential
-        ? '[Response omitted: custom webhook headers]'
-        : this.serializeBody(response.data),
-      responseHeaders: confidential ? null : this.safeHeaders(response.headers),
+      responseBody: this.scrubSecrets(
+        this.serializeBody(response.data),
+        secretValues,
+      ),
+      responseHeaders: this.safeHeaders(
+        response.headers,
+        customHeaderNames,
+        secretValues,
+      ),
       error: null,
       durationMs: Date.now() - startedAt,
     };
@@ -392,30 +421,33 @@ export class WebhookService implements OnModuleInit, OnModuleDestroy {
     err: unknown,
     configuredHeaders?: unknown,
   ) {
-    const confidential =
-      !!configuredHeaders && Object.keys(configuredHeaders).length > 0;
+    const custom = this.safeCustomHeadersForError(configuredHeaders, ctx);
+    const customHeaderNames = Object.keys(custom);
+    const secretValues = this.extractSecretValues(custom);
+    let resolvedUrl = templateUrl;
+    try {
+      resolvedUrl = renderWebhookUrl(templateUrl, ctx);
+    } catch {
+      resolvedUrl = templateUrl;
+    }
     const axiosError = axios.isAxiosError(err) ? (err as AxiosError) : null;
     const response = axiosError?.response;
     const errMsg = err instanceof Error ? err.message : '';
     const message = response
       ? `Webhook request failed (HTTP ${response.status})`
       : errMsg && !axiosError
-        ? errMsg
+        ? this.scrubSecrets(errMsg, secretValues) || 'Webhook request failed'
         : 'Webhook request failed';
     return {
-      requestUrl: this.safeUrl(
-        renderWebhookUrl(templateUrl, ctx),
-        confidential,
-      ),
+      requestUrl: this.safeUrl(resolvedUrl, secretValues),
       success: false,
       responseStatus: response?.status || null,
-      responseBody: confidential
-        ? '[Response omitted: custom webhook headers]'
-        : response
-          ? this.serializeBody(response.data)
-          : null,
-      responseHeaders:
-        !confidential && response ? this.safeHeaders(response.headers) : null,
+      responseBody: response
+        ? this.scrubSecrets(this.serializeBody(response.data), secretValues)
+        : null,
+      responseHeaders: response
+        ? this.safeHeaders(response.headers, customHeaderNames, secretValues)
+        : null,
       error: message,
       durationMs: null,
     };
@@ -451,22 +483,97 @@ export class WebhookService implements OnModuleInit, OnModuleDestroy {
           durationMs: result.durationMs,
         },
       })
-      .catch((error) =>
-        this.logger.error('Failed to record webhook invocation'),
-      );
+      .catch(() => this.logger.error('Failed to record webhook invocation'));
   }
 
-  private safeUrl(value: string, confidential: boolean) {
-    // A receiver can echo credentials anywhere; authenticated deliveries keep no URL snapshot.
-    if (confidential) return '[Webhook URL omitted: custom headers]';
+  private extractSecretValues(headers: Record<string, string>): string[] {
+    const secrets = new Set<string>();
+    const addSecret = (raw: string) => {
+      const trimmed = raw.trim();
+      if (trimmed.length >= 6) {
+        secrets.add(trimmed);
+        const encoded = encodeURIComponent(trimmed);
+        if (encoded !== trimmed && encoded.length >= 6) {
+          secrets.add(encoded);
+        }
+      }
+    };
+
+    for (const [name, value] of Object.entries(headers)) {
+      if (NON_SECRET_HEADERS.has(name.toLowerCase())) continue;
+      const trimmed = value.trim();
+      addSecret(trimmed);
+      const schemeMatch = /^[A-Za-z0-9._-]+\s+(.+)$/.exec(trimmed);
+      if (schemeMatch?.[1]) {
+        addSecret(schemeMatch[1]);
+      }
+    }
+
+    return [...secrets].sort((a, b) => b.length - a.length);
+  }
+
+  private scrubSecrets(
+    value: string | null,
+    secretValues: string[],
+  ): string | null {
+    if (value === null || secretValues.length === 0) return value;
+    let result = value;
+    for (const secret of secretValues) {
+      result = result.split(secret).join('[redacted]');
+    }
+    return result;
+  }
+
+  private safeCustomHeadersForError(
+    configuredHeaders: unknown,
+    ctx: WebhookTemplateContext,
+  ): Record<string, string> {
+    try {
+      return renderWebhookHeaders(webhookHeaders(configuredHeaders ?? {}), ctx);
+    } catch {
+      if (
+        configuredHeaders &&
+        typeof configuredHeaders === 'object' &&
+        !Array.isArray(configuredHeaders)
+      ) {
+        const entries: [string, string][] = [];
+        for (const [key, val] of Object.entries(configuredHeaders)) {
+          if (typeof val === 'string') {
+            entries.push([key, val]);
+          }
+        }
+        return Object.fromEntries(entries);
+      }
+      return {};
+    }
+  }
+
+  private safeUrl(value: string, secretValues: string[] = []): string {
     try {
       const url = new URL(value);
       url.username = '';
       url.password = '';
       url.hash = '';
-      for (const key of [...url.searchParams.keys()])
-        url.searchParams.set(key, '[redacted]');
-      return url.toString();
+      const nextParams = new URLSearchParams();
+      const redactedSensitiveKeys = new Set<string>();
+      for (const [key, val] of url.searchParams.entries()) {
+        if (SENSITIVE_QUERY_PARAM_RE.test(key)) {
+          if (!redactedSensitiveKeys.has(key)) {
+            redactedSensitiveKeys.add(key);
+            nextParams.append(key, '[redacted]');
+          }
+        } else {
+          nextParams.append(
+            key,
+            secretValues.length > 0
+              ? (this.scrubSecrets(val, secretValues) ?? val)
+              : val,
+          );
+        }
+      }
+      url.search = nextParams.toString();
+      const sanitized = url.toString();
+      return this.scrubSecrets(sanitized, secretValues) ?? sanitized;
     } catch {
       return '[Invalid webhook URL]';
     }
@@ -480,20 +587,30 @@ export class WebhookService implements OnModuleInit, OnModuleDestroy {
       : body;
   }
 
-  private safeHeaders(headers: unknown): Record<string, string> {
+  private safeHeaders(
+    headers: unknown,
+    customHeaderNames: string[] = [],
+    secretValues: string[] = [],
+  ): Record<string, string> {
     const hidden = new Set([
       'authorization',
       'cookie',
       'set-cookie',
       'proxy-authorization',
+      'x-api-key',
+      'x-auth-token',
+      'x-user-token',
+      ...customHeaderNames
+        .map((name) => name.toLowerCase())
+        .filter((name) => !NON_SECRET_HEADERS.has(name)),
     ]);
     return Object.fromEntries(
       Object.entries((headers || {}) as Record<string, unknown>)
         .filter(([key]) => !hidden.has(key.toLowerCase()))
-        .map(([key, value]) => [
-          key,
-          Array.isArray(value) ? value.join(', ') : String(value),
-        ]),
+        .map(([key, value]) => {
+          const str = Array.isArray(value) ? value.join(', ') : String(value);
+          return [key, this.scrubSecrets(str, secretValues) ?? str];
+        }),
     );
   }
 

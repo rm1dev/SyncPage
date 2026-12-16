@@ -1,0 +1,292 @@
+import axios, { AxiosError, AxiosHeaders, AxiosResponse } from 'axios';
+import { PrismaService } from '../../common/prisma/prisma.service';
+import { WebhookService } from './webhook.service';
+
+jest.mock('axios', () => {
+  const actual = jest.requireActual<typeof import('axios')>('axios');
+  const fn = Object.assign(jest.fn(), {
+    AxiosError: actual.AxiosError,
+    AxiosHeaders: actual.AxiosHeaders,
+    isAxiosError: actual.isAxiosError,
+    post: jest.fn(),
+  });
+  return Object.assign(fn, { __esModule: true, default: fn });
+});
+
+type AxiosRequestConfigArg = {
+  method: string;
+  url: string;
+  data?: string;
+  headers: Record<string, string>;
+  beforeRedirect?: (options: {
+    protocol: string;
+    hostname: string;
+    port?: string | number;
+    headers?: Record<string, unknown>;
+  }) => void;
+};
+
+describe('WebhookService', () => {
+  const axiosMock = axios as unknown as jest.Mock<
+    Promise<unknown>,
+    [AxiosRequestConfigArg]
+  >;
+  let service: WebhookService;
+  let recordedInvocations: Array<Record<string, unknown>>;
+  let prismaMock: {
+    webhookInvocation: { create: jest.Mock };
+    formSubmission: { findUnique: jest.Mock; update: jest.Mock };
+  };
+
+  const baseForm = {
+    title: 'فرم فروش',
+    key: 'sale_form',
+    slug: 'sale',
+    webhookUrl:
+      'https://user:pass@crm.example.com/orders?invoice=$invoice_id$&api_key=secret_q#frag',
+    webhookMethod: 'POST',
+    webhookHeaders: {
+      Authorization: 'Bearer super-secret-token-123',
+      'X-User-Token': 'crm-secret-xyz',
+      'Content-Type': 'application/json',
+    },
+    webhookBodyTemplate: '{"invoice":$invoice_id$,"mobile":"$mobile$"}',
+    sendUtmToWebhook: true,
+    sendUtmToSheet: true,
+  };
+
+  const baseSubmission = {
+    id: 'sub-1',
+    createdAt: new Date('2026-12-15T10:00:00.000Z'),
+    payload: {
+      mobile: '09123456789',
+    },
+    payment: {
+      id: 'pay-1',
+      invoiceNumber: 105,
+      productId: 'prod-1',
+      quantity: 1,
+      unitPrice: 250000,
+      unitSpecialPrice: null,
+      amount: 250000,
+      status: 'COMPLETED',
+      refId: '2168142160',
+      verifiedAt: new Date('2026-12-15T10:01:00.000Z'),
+      settledAt: new Date('2026-12-15T10:01:00.000Z'),
+      product: {
+        id: 'prod-1',
+        sku: 'SKU-1',
+        title: 'پکیج',
+        price: 250000,
+        specialPrice: null,
+      },
+    },
+  };
+
+  beforeEach(() => {
+    axiosMock.mockReset();
+    recordedInvocations = [];
+    prismaMock = {
+      webhookInvocation: {
+        create: jest.fn().mockImplementation(({ data }) => {
+          const payload = data as Record<string, unknown>;
+          recordedInvocations.push(payload);
+          return Promise.resolve(payload);
+        }),
+      },
+      formSubmission: {
+        findUnique: jest.fn(),
+        update: jest.fn().mockResolvedValue({}),
+      },
+    };
+    service = new WebhookService(prismaMock as unknown as PrismaService);
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it('records sanitized requestUrl, responseBody, and responseHeaders when custom headers are present', async () => {
+    axiosMock.mockResolvedValue({
+      status: 200,
+      data: {
+        ok: true,
+        format: 'application/json',
+        echoedAuth: 'Bearer super-secret-token-123',
+        echoedToken: 'crm-secret-xyz',
+      },
+      headers: {
+        'content-type': 'application/json',
+        'x-request-id': 'req-42',
+        authorization: 'Bearer super-secret-token-123',
+        'set-cookie': 'session=secret-cookie',
+        'x-user-token': 'crm-secret-xyz',
+        'x-debug': 'token=super-secret-token-123',
+      },
+    });
+
+    await service.dispatch(baseForm, baseSubmission);
+
+    expect(recordedInvocations).toHaveLength(1);
+    const inv = recordedInvocations[0];
+    expect(inv.success).toBe(true);
+    expect(inv.requestUrl).toBe(
+      'https://crm.example.com/orders?invoice=105&api_key=%5Bredacted%5D',
+    );
+    expect(inv.requestUrl).not.toContain('user:pass');
+    expect(inv.requestUrl).not.toContain('#frag');
+    expect(inv.requestUrl).not.toContain('Webhook URL omitted');
+
+    const body = String(inv.responseBody);
+    expect(body).toContain('"ok":true');
+    expect(body).toContain('application/json');
+    expect(body).not.toContain('super-secret-token-123');
+    expect(body).not.toContain('crm-secret-xyz');
+    expect(body).not.toContain('Response omitted');
+
+    const headers = inv.responseHeaders as Record<string, string>;
+    expect(headers).toEqual({
+      'content-type': 'application/json',
+      'x-request-id': 'req-42',
+      'x-debug': 'token=[redacted]',
+    });
+  });
+
+  it('records sanitized error response details on HTTP 422 failure with custom headers', async () => {
+    jest.spyOn(global, 'setTimeout').mockImplementation((cb: () => void) => {
+      cb();
+      return 0 as unknown as NodeJS.Timeout;
+    });
+
+    const errResponse: AxiosResponse = {
+      status: 422,
+      statusText: 'Unprocessable Entity',
+      data: {
+        message: 'Invalid invoice payload',
+        echoed: 'super-secret-token-123',
+      },
+      headers: {
+        'content-type': 'application/json',
+        'x-error-id': 'err-101',
+        'x-user-token': 'crm-secret-xyz',
+      },
+      config: { headers: new AxiosHeaders() },
+    };
+    axiosMock.mockRejectedValue(
+      new AxiosError(
+        'Request failed with status code 422',
+        'ERR_BAD_REQUEST',
+        undefined,
+        undefined,
+        errResponse,
+      ),
+    );
+
+    await service.dispatch(
+      {
+        ...baseForm,
+        webhookUrl: 'https://crm.example.com/orders?invoice=$invoice_id$',
+      },
+      baseSubmission,
+    );
+
+    expect(recordedInvocations).toHaveLength(3);
+    const inv = recordedInvocations[0];
+    expect(inv.success).toBe(false);
+    expect(inv.responseStatus).toBe(422);
+    expect(inv.error).toBe('Webhook request failed (HTTP 422)');
+    expect(inv.requestUrl).toBe('https://crm.example.com/orders?invoice=105');
+    expect(String(inv.responseBody)).toContain('Invalid invoice payload');
+    expect(String(inv.responseBody)).not.toContain('super-secret-token-123');
+    expect(inv.responseHeaders).toEqual({
+      'content-type': 'application/json',
+      'x-error-id': 'err-101',
+    });
+  });
+
+  it('records sanitized requestUrl and response on retryFailedWebhook for completed payment', async () => {
+    prismaMock.formSubmission.findUnique.mockResolvedValue({
+      ...baseSubmission,
+      webhookAttempts: 1,
+      form: {
+        ...baseForm,
+        paymentEnabled: true,
+        webhookUrl: 'https://crm.example.com/orders?invoice=$invoice_id$',
+        webhookHeaders: {
+          Authorization: 'Bearer super-secret-token-123',
+          'Content-Type': 'application/json',
+        },
+      },
+    });
+    axiosMock.mockResolvedValue({
+      status: 201,
+      data: { created: true, orderId: 9001 },
+      headers: {
+        'content-type': 'application/json',
+        'x-trace-id': 'trace-9',
+        authorization: 'Bearer super-secret-token-123',
+      },
+    });
+
+    const res = await service.retryFailedWebhook('sub-1');
+
+    expect(res).toEqual({ success: true });
+    expect(recordedInvocations).toHaveLength(1);
+    const inv = recordedInvocations[0];
+    expect(inv.requestUrl).toBe('https://crm.example.com/orders?invoice=105');
+    expect(inv.responseBody).toBe('{"created":true,"orderId":9001}');
+    expect(inv.responseHeaders).toEqual({
+      'content-type': 'application/json',
+      'x-trace-id': 'trace-9',
+    });
+  });
+
+  it('keeps stripping configured custom headers on cross-origin redirects', async () => {
+    axiosMock.mockResolvedValue({
+      status: 200,
+      data: { ok: true },
+      headers: { 'content-type': 'application/json' },
+    });
+
+    await service.dispatch(
+      {
+        ...baseForm,
+        webhookUrl: 'https://crm.example.com/orders',
+      },
+      baseSubmission,
+    );
+
+    const requestConfig = axiosMock.mock.calls[0]?.[0];
+    expect(requestConfig).toBeDefined();
+    expect(typeof requestConfig?.beforeRedirect).toBe('function');
+
+    const sameOriginHeaders: Record<string, unknown> = {
+      authorization: 'Bearer super-secret-token-123',
+      'x-user-token': 'crm-secret-xyz',
+      'user-agent': 'SyncPage-Webhook/1.0',
+    };
+    requestConfig.beforeRedirect?.({
+      protocol: 'https:',
+      hostname: 'crm.example.com',
+      headers: sameOriginHeaders,
+    });
+    expect(sameOriginHeaders.authorization).toBe(
+      'Bearer super-secret-token-123',
+    );
+    expect(sameOriginHeaders['x-user-token']).toBe('crm-secret-xyz');
+
+    const crossOriginHeaders: Record<string, unknown> = {
+      authorization: 'Bearer super-secret-token-123',
+      'x-user-token': 'crm-secret-xyz',
+      'user-agent': 'SyncPage-Webhook/1.0',
+    };
+    requestConfig.beforeRedirect?.({
+      protocol: 'https:',
+      hostname: 'evil.example.net',
+      headers: crossOriginHeaders,
+    });
+    expect(crossOriginHeaders.authorization).toBeUndefined();
+    expect(crossOriginHeaders['x-user-token']).toBeUndefined();
+    expect(crossOriginHeaders['user-agent']).toBe('SyncPage-Webhook/1.0');
+  });
+});
