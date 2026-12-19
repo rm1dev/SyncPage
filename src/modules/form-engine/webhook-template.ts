@@ -6,6 +6,7 @@ export const SYSTEM_WEBHOOK_VARIABLES = new Set([
   'form_slug',
   'submission_id',
   'created_at',
+  'webhook_event',
 ]);
 
 export const PAYMENT_WEBHOOK_VARIABLES = new Set([
@@ -20,6 +21,7 @@ export const PAYMENT_WEBHOOK_VARIABLES = new Set([
   'payment_quantity',
   'payment_status',
   'payment_paid',
+  'payment_error',
   'payment_ref_id',
   'payment_card_number',
   'payment_verified_at',
@@ -67,6 +69,7 @@ export interface WebhookPaymentContext {
   status: string;
   refId: string | null;
   cardNumber?: string | null;
+  errorMessage?: string | null;
   verifiedAt: Date | null;
   settledAt: Date | null;
   product?: {
@@ -162,6 +165,7 @@ export function buildWebhookContext(
     createdAt: Date;
     payment?: WebhookPaymentContext | null;
   },
+  options?: { webhookKind?: 'STANDARD' | 'ABANDONED_CART' },
 ): WebhookTemplateContext {
   const exact = new Map<string, unknown>();
   const lower = new Map<string, unknown>();
@@ -190,12 +194,20 @@ export function buildWebhookContext(
   setScalar('form_slug', form.slug ?? '');
   setScalar('submission_id', submission.id);
   setScalar('created_at', submission.createdAt.toISOString());
+  setScalar(
+    'webhook_event',
+    options?.webhookKind === 'ABANDONED_CART'
+      ? 'abandoned_cart'
+      : submission.payment
+        ? 'payment_completed'
+        : 'form_submission',
+  );
 
   const payment = submission.payment;
   if (payment) {
     const pricing = computePaymentPricing(payment);
     const skuValue = coerceSkuValue(payment.product?.sku, payment.productId);
-    const invoiceId = payment.invoiceNumber ?? payment.id;
+    const invoiceId = payment.invoiceNumber ?? (payment.id ? payment.id : null);
     const orderProducts = [{ price_id: skuValue, quantity: pricing.quantity }];
     const discountProductsToman =
       pricing.totalDiscount > 0
@@ -217,6 +229,7 @@ export function buildWebhookContext(
     setScalar('payment_quantity', pricing.quantity);
     setScalar('payment_status', payment.status);
     setScalar('payment_paid', payment.status === 'COMPLETED' ? 'yes' : 'no');
+    setScalar('payment_error', payment.errorMessage ?? '');
     setScalar('payment_ref_id', payment.refId ?? '');
     setScalar('payment_card_number', payment.cardNumber ?? '');
     setScalar('payment_verified_at', payment.verifiedAt?.toISOString() ?? '');

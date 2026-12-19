@@ -100,13 +100,18 @@
             {{/if}}
           </td>
           <td>
-            <span class="status-pill">{{_count.forms}} فرم</span>
+            <div style="display: flex; gap: 0.35rem; flex-wrap: wrap; align-items: center;">
+              <span class="status-pill">{{totalConnectedForms}} فرم</span>
+              {{#if abandonedFormCount}}
+                <span class="mini-badge mini-badge-amber">{{abandonedFormCount}} سبد رهاشده</span>
+              {{/if}}
+            </div>
           </td>
           <td class="actions">
             <a href="/spadmin/profiles/{{id}}" class="btn-subtle">
               <span>ویرایش</span>
             </a>
-            {{#if (eq _count.forms 0)}}
+            {{#if (eq totalConnectedForms 0)}}
               <form method="post" action="/spadmin/profiles/{{id}}/delete" style="display:inline;" onsubmit="return confirm('آیا از حذف این قالب اطمینان دارید؟');">
                 <button type="submit" class="btn-subtle" style="color: var(--color-danger); margin-right: 0.5rem;">حذف</button>
               </form>

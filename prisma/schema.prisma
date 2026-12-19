@@ -20,6 +20,11 @@ enum OutboxStatus {
   FAILED
 }
 
+enum WebhookKind {
+  STANDARD
+  ABANDONED_CART
+}
+
 model IntegrationProfile {
   id                  String   @id @default(uuid())
   name                String
@@ -31,7 +36,8 @@ model IntegrationProfile {
   googleSheetMeta     Json?
   createdAt           DateTime @default(now())
   updatedAt           DateTime @updatedAt
-  forms               Form[]
+  forms               Form[]   @relation("FormMainProfile")
+  abandonedCartForms  Form[]   @relation("FormAbandonedCartProfile")
 }
 
 model Category {
@@ -54,7 +60,7 @@ model Form {
   body            Json
   
   profileId       String?
-  profile         IntegrationProfile? @relation(fields: [profileId], references: [id], onDelete: Restrict)
+  profile         IntegrationProfile? @relation("FormMainProfile", fields: [profileId], references: [id], onDelete: Restrict)
 
   webhookUrl          String?
   webhookMethod       String           @default("POST")
@@ -74,15 +80,23 @@ model Form {
   sendUtmToSheet   Boolean         @default(true)
   
   // تنظیمات پرداخت آنلاین
-  paymentEnabled  Boolean          @default(false)
-  formProducts    FormProduct[]
-  payments        Payment[]
+  paymentEnabled               Boolean             @default(false)
+  abandonedCartEnabled         Boolean             @default(false)
+  abandonedProfileId           String?
+  abandonedProfile             IntegrationProfile? @relation("FormAbandonedCartProfile", fields: [abandonedProfileId], references: [id], onDelete: Restrict)
+  abandonedWebhookUrl          String?
+  abandonedWebhookMethod       String              @default("POST")
+  abandonedWebhookHeaders      Json?
+  abandonedWebhookBodyTemplate String?
+  formProducts                 FormProduct[]
+  payments                     Payment[]
   
   createdAt       DateTime         @default(now())
   updatedAt       DateTime         @updatedAt
   submissions     FormSubmission[]
 
   @@index([categoryId])
+  @@index([abandonedProfileId])
 }
 
 model FormSubmission {
@@ -101,20 +115,27 @@ model FormSubmission {
   verifiedAt         DateTime?
   otpChallenge       OtpChallenge?
 
-  webhookStatus      OutboxStatus @default(SENT)
-  webhookAttempts    Int          @default(0)
-  webhookLastError   String?
-  webhookInvocations WebhookInvocation[]
-  payment            Payment?
+  webhookStatus             OutboxStatus  @default(SENT)
+  webhookAttempts           Int           @default(0)
+  webhookLastError          String?
+  abandonedWebhookStatus    OutboxStatus?
+  abandonedWebhookAttempts  Int           @default(0)
+  abandonedWebhookLastError String?
+  abandonedWebhookWindow    String?
+  webhookInvocations        WebhookInvocation[]
+  payment                   Payment?
 
   @@index([formId])
+  @@index([formId, createdAt])
   @@index([edgeNodeId])
+  @@index([abandonedWebhookStatus])
 }
 
 model WebhookInvocation {
   id             String         @id @default(uuid())
   submissionId   String
   submission     FormSubmission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+  kind           WebhookKind    @default(STANDARD)
   attempt        Int
   requestUrl     String
   requestBody    String?
@@ -128,6 +149,7 @@ model WebhookInvocation {
 
   @@index([createdAt])
   @@index([submissionId, createdAt])
+  @@index([kind, createdAt])
 }
 
 model OtpChallenge {

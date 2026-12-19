@@ -215,6 +215,13 @@ export class PaymentSettlementService implements OnModuleInit, OnModuleDestroy {
             updated,
           );
         } else if (updated.status === 'COMPLETED') {
+          await tx.formSubmission.updateMany({
+            where: {
+              id: updated.submissionId,
+              abandonedWebhookStatus: { in: ['PENDING', 'FAILED'] },
+            },
+            data: { abandonedWebhookStatus: null },
+          });
           await this.webhook.enqueuePaymentWebhook(tx, updated.submissionId);
           shouldFlushPaymentWebhook = true;
         }

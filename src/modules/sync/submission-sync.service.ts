@@ -90,6 +90,7 @@ export class SubmissionSyncService {
       if (isNewer) {
         const submissionState = {
           edgeNodeId,
+          payload: payload as Prisma.InputJsonValue,
           otpStatus,
           syncVersion,
           verifiedAt: event?.verifiedAt ? new Date(event.verifiedAt) : null,
@@ -99,7 +100,6 @@ export class SubmissionSyncService {
           create: {
             id: submissionId,
             formId: form.id,
-            payload: payload as Prisma.InputJsonValue,
             createdAt: created,
             ...submissionState,
           },
@@ -110,6 +110,17 @@ export class SubmissionSyncService {
       let enqueuedPaymentWebhook = false;
       if (payment) {
         const paymentState = {
+          productId: payment.productId,
+          amount: payment.amount,
+          ...(payment.quantity !== undefined
+            ? { quantity: payment.quantity }
+            : {}),
+          ...(payment.unitPrice !== undefined
+            ? { unitPrice: payment.unitPrice ?? null }
+            : {}),
+          ...(payment.unitSpecialPrice !== undefined
+            ? { unitSpecialPrice: payment.unitSpecialPrice ?? null }
+            : {}),
           status: payment.status,
           payCode: payment.payCode ?? null,
           refId: payment.refId ?? null,
@@ -132,10 +143,30 @@ export class SubmissionSyncService {
             unitPrice: payment.unitPrice ?? null,
             unitSpecialPrice: payment.unitSpecialPrice ?? null,
             amount: payment.amount,
-            ...paymentState,
+            status: payment.status,
+            payCode: payment.payCode ?? null,
+            refId: payment.refId ?? null,
+            clientRefId: payment.clientRefId ?? null,
+            cardNumber: payment.cardNumber ?? null,
+            cardHashPan: payment.cardHashPan ?? null,
+            errorMessage: payment.errorMessage ?? null,
+            verifiedAt: payment.verifiedAt
+              ? new Date(payment.verifiedAt)
+              : null,
+            settledAt: payment.settledAt ? new Date(payment.settledAt) : null,
           },
           update: paymentState,
         });
+
+        if (payment.status === 'COMPLETED') {
+          await tx.formSubmission.updateMany({
+            where: {
+              id: submissionId,
+              abandonedWebhookStatus: { in: ['PENDING', 'FAILED'] },
+            },
+            data: { abandonedWebhookStatus: null },
+          });
+        }
 
         if (
           payment.status === 'COMPLETED' &&

@@ -546,6 +546,7 @@ export class DeploymentService implements OnModuleInit {
         sendUtmToWebhook: f.sendUtmToWebhook,
         sendUtmToSheet: f.sendUtmToSheet,
         paymentEnabled: f.paymentEnabled,
+        abandonedCartEnabled: f.abandonedCartEnabled,
         productIds: f.formProducts?.map((fp) => fp.productId) || [],
         updatedAt: f.updatedAt.toISOString(),
         idempotencyKey: `form:${f.key}:${f.updatedAt.getTime()}`,

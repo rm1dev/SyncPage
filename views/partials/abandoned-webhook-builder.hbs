@@ -1,0 +1,202 @@
+{{!-- Dedicated Abandoned Cart Webhook Builder (manual mode inside Payment tab) --}}
+<div class="integration-builder-stack abandoned-webhook-builder">
+  <section class="channel-card is-active" id="channel-card-abandoned-webhook">
+    <div class="channel-card-header">
+      <div class="channel-card-title-wrap">
+        <div class="channel-icon channel-icon-webhook">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/><path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6"/></svg>
+        </div>
+        <div>
+          <h3 class="channel-title">تنظیم دستی وب‌هوک سبد خرید رهاشده</h3>
+          <p class="channel-subtitle">اگر کاربر شماره موبایل خود را ثبت کند و تا ساعت ۳:۳۰ صبح پرداخت موفق نداشته باشد، این وب‌هوک فراخوانی می‌شود.</p>
+        </div>
+      </div>
+
+      <div class="channel-card-actions">
+        <button type="button" class="btn btn-subtle btn-sm" id="btn-open-abandoned-curl-modal" title="وارد کردن از دستور cURL">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+          <span>وارد کردن از دستور cURL</span>
+        </button>
+      </div>
+    </div>
+
+    <div class="channel-card-body" id="abandoned-webhook-channel-body" style="display: flex;">
+      {{!-- Step 1: Method & URL --}}
+      <div class="builder-step-block">
+        <div class="builder-step-label">
+          <span class="step-badge">۱</span>
+          <span>آدرس مقصد و روش ارسال (Method &amp; URL)</span>
+        </div>
+
+        <div class="method-url-row">
+          <input type="hidden" id="abandonedWebhookMethod" name="abandonedWebhookMethod" value="{{#if webhookMethod}}{{webhookMethod}}{{else}}POST{{/if}}" />
+          <div class="method-segmented" role="group" aria-label="متد درخواست وب‌هوک سبد رهاشده">
+            <button type="button" class="method-btn abandoned-method-btn" data-abandoned-method="POST">POST</button>
+            <button type="button" class="method-btn abandoned-method-btn" data-abandoned-method="PUT">PUT</button>
+            <button type="button" class="method-btn abandoned-method-btn" data-abandoned-method="GET">GET</button>
+          </div>
+
+          <input class="form-control abandoned-webhook-target-input" id="abandonedWebhookUrl" name="abandonedWebhookUrl" dir="ltr" placeholder="https://api.example.com/abandoned-carts" value="{{webhookUrl}}" />
+        </div>
+        <small class="field-help-text" id="abandoned-webhook-method-hint">
+          در روش <strong>POST</strong> و <strong>PUT</strong> اطلاعات در بدنهٔ درخواست (JSON) ارسال می‌شوند. روی هر متغیر پایین کلیک کنید تا درج شود.
+        </small>
+      </div>
+
+      {{!-- Step 2: Body Template --}}
+      <div class="builder-step-block" id="abandoned-webhook-body-template-group">
+        <div class="builder-step-header-row">
+          <div class="builder-step-label" style="margin-bottom: 0;">
+            <span class="step-badge">۲</span>
+            <span>ساختار اطلاعات ارسالی (Body)</span>
+          </div>
+          <div class="unit-pill-toggle" id="abandoned-crm-discount-unit-wrap" style="display: none;">
+            <span>واحد تخفیف در قالب CRM:</span>
+            <button type="button" class="unit-pill-btn active" data-abandoned-crm-unit="rial">ریال (×۱۰)</button>
+            <button type="button" class="unit-pill-btn" data-abandoned-crm-unit="toman">تومان</button>
+          </div>
+        </div>
+
+        <div class="body-mode-grid" id="abandoned-body-mode-grid">
+          <button type="button" class="body-mode-card abandoned-body-mode-card" data-abandoned-body-mode="standard">
+            <div class="body-mode-title">
+              <strong>خودکار (استاندارد SyncPage)</strong>
+              <span class="mode-tag">پیشنهادی برای شروع</span>
+            </div>
+            <p>تمام فیلدهای فرم، رویداد <code>abandoned_cart</code> و وضعیت پرداخت‌نشده به‌صورت خودکار ارسال می‌شوند.</p>
+          </button>
+
+          <button type="button" class="body-mode-card abandoned-body-mode-card" data-abandoned-body-mode="crm">
+            <div class="body-mode-title">
+              <strong>قالب آماده سفارش CRM</strong>
+              <span class="mode-tag mode-tag-accent">فروشگاهی</span>
+            </div>
+            <p>ساختار آماده شامل <code>products</code> (SKU و تعداد)، <code>discount_details</code>، شماره موبایل و <code>paid: "no"</code>.</p>
+          </button>
+
+          <button type="button" class="body-mode-card abandoned-body-mode-card" data-abandoned-body-mode="custom">
+            <div class="body-mode-title">
+              <strong>سفارشی (JSON دلخواه)</strong>
+              <span class="mode-tag">پیشرفته</span>
+            </div>
+            <p>ساختار JSON دقیق مورد نیاز سرور یا CRM خود را بنویسید یا از دستور cURL بسازید.</p>
+          </button>
+        </div>
+
+        <div id="abandoned-crm-mode-summary" class="preset-summary-box" style="display: none;">
+          <div>
+            <strong>قالب سفارش CRM برای سبد رهاشده فعال است</strong>
+            <p>مقدار <code>paid</code> به‌صورت خودکار <code>"no"</code> ارسال می‌شود.</p>
+          </div>
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-edit-abandoned-crm-json">ویرایش جزئیات کد JSON</button>
+        </div>
+
+        <div id="abandoned-webhook-body-editor-wrap">
+          <div class="editor-toolbar-row">
+            <span class="editor-toolbar-hint">برای درج متغیر در محل مکان‌نما، روی چیپ‌های زیر کلیک کنید:</span>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-format-abandoned-webhook-body">مرتب‌سازی و بررسی JSON</button>
+          </div>
+          <textarea class="form-control abandoned-webhook-target-input" id="abandonedWebhookBodyTemplate" name="abandonedWebhookBodyTemplate" rows="10" dir="ltr" style="font-family: monospace;" placeholder='اگر خالی بماند، ساختار JSON استاندارد SyncPage با event: "abandoned_cart" ارسال می‌شود.'>{{webhookBodyTemplate}}</textarea>
+        </div>
+
+        <div class="var-palette" id="abandoned-var-palette">
+          <div class="var-palette-top">
+            <div class="var-tabs" role="tablist">
+              <button type="button" class="var-tab-btn active" data-abandoned-var-cat="form">فیلدهای فرم</button>
+              <button type="button" class="var-tab-btn" data-abandoned-var-cat="payment">سفارش و پرداخت</button>
+              <button type="button" class="var-tab-btn" data-abandoned-var-cat="system">اطلاعات سیستمی</button>
+            </div>
+            <div class="var-palette-controls">
+              <span class="var-target-badge" id="abandoned-var-target-badge">مقصد درج: بدنه JSON</span>
+              <div class="unit-pill-toggle" id="abandoned-var-rial-toggle">
+                <span>مبالغ:</span>
+                <button type="button" class="unit-pill-btn active" data-abandoned-var-unit="toman">تومان</button>
+                <button type="button" class="unit-pill-btn" data-abandoned-var-unit="rial">ریال (×۱۰)</button>
+              </div>
+            </div>
+          </div>
+          <div class="var-chips-grid" id="abandoned-var-chips-grid"></div>
+        </div>
+
+        <div id="abandoned-template-validation-box" class="validation-banner" style="display: none;">
+          <div class="validation-banner-content">
+            <div id="abandoned-template-validation-msg"></div>
+          </div>
+          <button type="button" class="btn btn-primary btn-sm" id="btn-autoadd-missing-abandoned" style="display: none;">
+            + افزودن خودکار فیلدهای ناقص به فرم
+          </button>
+        </div>
+
+        <details class="live-preview-panel" id="abandoned-live-preview-details">
+          <summary>
+            <span>پیش‌نمایش زنده خروجی سبد رهاشده (نمونه ریکوئست پرداخت‌نشده)</span>
+            <span class="preview-summary-hint">payment_paid = no</span>
+          </summary>
+          <div class="live-preview-body">
+            <div class="live-preview-meta" id="abandoned-live-preview-url" dir="ltr"></div>
+            <pre class="live-preview-code" id="abandoned-live-preview-json" dir="ltr"></pre>
+          </div>
+        </details>
+      </div>
+
+      {{!-- Step 3: Custom Headers --}}
+      <details class="headers-accordion" id="abandoned-webhook-headers-accordion" {{#if webhookHeaderNames.length}}open{{/if}}>
+        <summary>
+          <div class="headers-accordion-title">
+            <span class="step-badge step-badge-muted">۳</span>
+            <span>هدرهای امنیتی و احراز هویت (اختیاری)</span>
+            <span class="status-pill" id="abandoned-headers-count-pill">{{webhookHeaderNames.length}} هدر</span>
+          </div>
+          <span class="accordion-chevron">▾</span>
+        </summary>
+
+        <div class="headers-accordion-body" id="abandoned-webhook-header-editor">
+          <small class="field-help-text" style="margin-bottom: 0.75rem;">
+            مقادیر ذخیره‌شدهٔ قبلی برای امنیت نمایش داده نمی‌شوند؛ در صورت خالی گذاشتن مقدار جدید، همان مقدار قبلی حفظ می‌شود.
+          </small>
+          <input type="hidden" name="abandonedWebhookHeaderRows" id="abandonedWebhookHeaderRows" value="[]" />
+
+          <div class="header-preset-bar">
+            <button type="button" class="btn btn-subtle btn-sm" data-abandoned-preset-header="X-User-Token">+ افزودن X-User-Token</button>
+            <button type="button" class="btn btn-subtle btn-sm" data-abandoned-preset-header="Authorization" data-abandoned-preset-prefix="Bearer ">+ افزودن Authorization (Bearer)</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-add-abandoned-header">+ هدر دلخواه</button>
+          </div>
+
+          <div id="abandoned-webhook-header-list">
+            {{#each webhookHeaderNames}}
+              <div class="grid-2 abandoned-webhook-header-row" style="margin-top: .5rem;">
+                <input class="form-control abandoned-webhook-header-name" dir="ltr" aria-label="نام هدر" value="{{this}}" maxlength="128" />
+                <div style="display:flex; gap:.5rem; min-width:0; align-items: center;">
+                  <input type="password" class="form-control abandoned-webhook-header-value abandoned-webhook-target-input" dir="ltr" aria-label="مقدار هدر" autocomplete="new-password" maxlength="4096" placeholder="خالی: حفظ مقدار قبلی" />
+                  <button type="button" class="btn btn-secondary btn-sm btn-toggle-abandoned-secret" title="نمایش/مخفی کردن مقدار جدید">👁</button>
+                  <button type="button" class="btn btn-secondary btn-sm btn-remove-abandoned-header">حذف</button>
+                </div>
+              </div>
+            {{/each}}
+          </div>
+        </div>
+      </details>
+    </div>
+  </section>
+
+  {{!-- cURL Import Dialog (NO nested <form> tag!) --}}
+  <dialog id="abandoned-curl-import-dialog" class="category-dialog curl-dialog">
+    <div style="padding: 1.5rem;">
+      <div class="section-header" style="margin-bottom: 0.75rem;">
+        <span>وارد کردن تنظیمات وب‌هوک سبد رهاشده از cURL</span>
+        <button type="button" class="btn btn-subtle btn-sm" id="btn-close-abandoned-curl-modal">بستن</button>
+      </div>
+      <p style="font-size: 0.85rem; color: var(--text-muted); margin-bottom: 1rem;">
+        دستور <code>curl</code> دریافت‌شده را اینجا قرار دهید تا آدرس، متد، هدرها و بدنهٔ JSON به‌صورت خودکار پر شوند.
+      </p>
+      <div class="form-group">
+        <textarea class="form-control" id="abandoned-curl-import-input" rows="9" dir="ltr" style="font-family: monospace; font-size: 0.82rem;" placeholder="curl -X POST 'https://api.example.com/abandoned-carts' \&#10;  -H 'Content-Type: application/json' \&#10;  -d '{&quot;mobile&quot;:&quot;$mobile$&quot;,&quot;paid&quot;:&quot;$payment_paid$&quot;}'"></textarea>
+      </div>
+      <div id="abandoned-curl-import-error" style="display: none; color: var(--color-danger); font-size: 0.84rem; margin-bottom: 0.75rem;"></div>
+      <div style="display: flex; justify-content: flex-end; gap: 0.5rem;">
+        <button type="button" class="btn btn-secondary" id="btn-cancel-abandoned-curl-modal">انصراف</button>
+        <button type="button" class="btn btn-primary" id="btn-apply-abandoned-curl">تحلیل و اعمال روی فرم</button>
+      </div>
+    </div>
+  </dialog>
+</div>

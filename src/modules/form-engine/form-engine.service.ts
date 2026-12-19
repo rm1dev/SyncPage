@@ -23,21 +23,29 @@ import {
   webhookMethod,
 } from './webhook-config';
 import {
+  normalizePartialOrderPayload,
   parseOrderQuantity,
   validateAndNormalizePayload,
   validateFormDefinition,
 } from './form-validation';
+import {
+  extractPhoneFromPayload,
+  findFormPhoneFieldDef,
+  isValidPhoneNumber,
+  resolveFormPhoneFieldName,
+} from './phone.util';
 import { normalizeDigits } from './webhook-template';
 import { validateSync } from 'class-validator';
 
 export interface WebhookInvocationFilter {
   status?: 'success' | 'failed';
+  kind?: 'STANDARD' | 'ABANDONED_CART';
   formId?: string;
   q?: string;
 }
 
 export interface FailedWebhookFilter {
-  type?: 'payment' | 'lead';
+  type?: 'payment' | 'abandoned' | 'lead';
   formId?: string;
   q?: string;
 }
@@ -180,23 +188,58 @@ export class FormEngineService {
       ? profile.googleSheetMeta
       : dto.googleSheetMeta || null;
     const productIds = [...new Set(dto.productIds || [])];
-    const attachedProduct =
-      productIds.length === 1
-        ? await this.prisma.product.findUnique({
-            where: { id: productIds[0] },
+    const attachedProducts =
+      productIds.length > 0
+        ? await this.prisma.product.findMany({
+            where: { id: { in: productIds } },
             select: { id: true, sku: true },
           })
-        : null;
+        : [];
+
+    const paymentEnabled = dto.paymentEnabled || false;
+    const abandonedCartEnabled = paymentEnabled
+      ? Boolean(dto.abandonedCartEnabled)
+      : false;
+    const abandonedProfile = dto.abandonedProfileId
+      ? await this.prisma.integrationProfile.findUnique({
+          where: { id: dto.abandonedProfileId },
+        })
+      : null;
+    if (dto.abandonedProfileId && !abandonedProfile) {
+      throw new NotFoundException('قالب اتصال سبد خرید رهاشده یافت نشد');
+    }
+    const abandonedMethod = abandonedProfile
+      ? webhookMethod(abandonedProfile.webhookMethod)
+      : webhookMethod(dto.abandonedWebhookMethod);
+    const abandonedHeaders = abandonedProfile
+      ? webhookHeaders(abandonedProfile.webhookHeaders ?? {})
+      : webhookHeaders(
+          dto.abandonedWebhookHeaders === undefined
+            ? {}
+            : dto.abandonedWebhookHeaders,
+        );
+    const abandonedBodyTemplate = abandonedProfile
+      ? abandonedProfile.webhookBodyTemplate
+      : webhookBodyTemplate(dto.abandonedWebhookBodyTemplate);
+    const abandonedWebhookUrl = abandonedProfile
+      ? abandonedProfile.webhookUrl
+      : dto.abandonedWebhookUrl || null;
 
     validateFormDefinition({
       body: dto.body,
-      paymentEnabled: dto.paymentEnabled || false,
+      otpField: dto.otpField || 'mobile',
+      paymentEnabled,
       productIds,
-      attachedProduct,
+      attachedProducts,
       webhookUrl,
       webhookMethod: method,
       webhookHeaders: headers,
       webhookBodyTemplate: bodyTemplate,
+      abandonedCartEnabled,
+      abandonedWebhookUrl,
+      abandonedWebhookMethod: abandonedMethod,
+      abandonedWebhookHeaders: abandonedHeaders,
+      abandonedWebhookBodyTemplate: abandonedBodyTemplate,
     });
 
     return this.prisma
@@ -223,7 +266,13 @@ export class FormEngineService {
             otpTemplate: dto.otpTemplate || 'verify',
             otpLength: dto.otpLength || 5,
             profileId: dto.profileId || null,
-            paymentEnabled: dto.paymentEnabled || false,
+            paymentEnabled,
+            abandonedCartEnabled,
+            abandonedProfileId: dto.abandonedProfileId || null,
+            abandonedWebhookUrl,
+            abandonedWebhookMethod: abandonedMethod,
+            abandonedWebhookHeaders: abandonedHeaders,
+            abandonedWebhookBodyTemplate: abandonedBodyTemplate,
           },
           include: {
             category: true,
@@ -317,31 +366,79 @@ export class FormEngineService {
         : existing.googleSheetMeta;
 
     const nextBody = dto.body !== undefined ? dto.body : existing.body;
+    const nextOtpField =
+      dto.otpField !== undefined
+        ? dto.otpField || 'mobile'
+        : existing.otpField || 'mobile';
     const nextPaymentEnabled =
       dto.paymentEnabled !== undefined
         ? dto.paymentEnabled
         : existing.paymentEnabled;
+    const nextAbandonedCartEnabled = nextPaymentEnabled
+      ? dto.abandonedCartEnabled !== undefined
+        ? dto.abandonedCartEnabled
+        : existing.abandonedCartEnabled
+      : false;
+    const nextAbandonedProfileId =
+      dto.abandonedProfileId !== undefined
+        ? dto.abandonedProfileId || null
+        : existing.abandonedProfileId;
+    const abandonedProfile = nextAbandonedProfileId
+      ? await this.prisma.integrationProfile.findUnique({
+          where: { id: nextAbandonedProfileId },
+        })
+      : null;
+    if (nextAbandonedProfileId && !abandonedProfile) {
+      throw new NotFoundException('قالب اتصال سبد خرید رهاشده یافت نشد');
+    }
+    const nextAbandonedMethod = abandonedProfile
+      ? webhookMethod(abandonedProfile.webhookMethod)
+      : dto.abandonedWebhookMethod === undefined
+        ? webhookMethod(existing.abandonedWebhookMethod)
+        : webhookMethod(dto.abandonedWebhookMethod);
+    const nextAbandonedHeaders = abandonedProfile
+      ? webhookHeaders(abandonedProfile.webhookHeaders ?? {})
+      : dto.abandonedWebhookHeaders === undefined
+        ? webhookHeaders(existing.abandonedWebhookHeaders ?? {})
+        : webhookHeaders(dto.abandonedWebhookHeaders);
+    const nextAbandonedBodyTemplate = abandonedProfile
+      ? abandonedProfile.webhookBodyTemplate
+      : dto.abandonedWebhookBodyTemplate === undefined
+        ? existing.abandonedWebhookBodyTemplate
+        : webhookBodyTemplate(dto.abandonedWebhookBodyTemplate);
+    const nextAbandonedWebhookUrl = abandonedProfile
+      ? abandonedProfile.webhookUrl
+      : dto.abandonedWebhookUrl !== undefined
+        ? dto.abandonedWebhookUrl || null
+        : existing.abandonedWebhookUrl;
+
     const nextProductIds =
       dto.productIds !== undefined
         ? [...new Set(dto.productIds)]
         : existing.formProducts.map((fp) => fp.productId);
-    const attachedProduct =
-      nextProductIds.length === 1
-        ? await this.prisma.product.findUnique({
-            where: { id: nextProductIds[0] },
+    const attachedProducts =
+      nextProductIds.length > 0
+        ? await this.prisma.product.findMany({
+            where: { id: { in: nextProductIds } },
             select: { id: true, sku: true },
           })
-        : null;
+        : [];
 
     validateFormDefinition({
       body: nextBody,
+      otpField: nextOtpField,
       paymentEnabled: nextPaymentEnabled,
       productIds: nextProductIds,
-      attachedProduct,
+      attachedProducts,
       webhookUrl: nextWebhookUrl,
       webhookMethod: method,
       webhookHeaders: headers,
       webhookBodyTemplate: bodyTemplate,
+      abandonedCartEnabled: nextAbandonedCartEnabled,
+      abandonedWebhookUrl: nextAbandonedWebhookUrl,
+      abandonedWebhookMethod: nextAbandonedMethod,
+      abandonedWebhookHeaders: nextAbandonedHeaders,
+      abandonedWebhookBodyTemplate: nextAbandonedBodyTemplate,
     });
 
     return this.prisma
@@ -389,6 +486,12 @@ export class FormEngineService {
             ...(dto.paymentEnabled !== undefined
               ? { paymentEnabled: dto.paymentEnabled }
               : {}),
+            abandonedCartEnabled: nextAbandonedCartEnabled,
+            abandonedProfileId: nextAbandonedProfileId,
+            abandonedWebhookUrl: nextAbandonedWebhookUrl,
+            abandonedWebhookMethod: nextAbandonedMethod,
+            abandonedWebhookHeaders: nextAbandonedHeaders,
+            abandonedWebhookBodyTemplate: nextAbandonedBodyTemplate,
           },
         });
 
@@ -445,6 +548,174 @@ export class FormEngineService {
     return { deleted: true };
   }
 
+  private extractDraftRefs(rawPayload: Record<string, unknown>) {
+    const draftSubmissionId =
+      typeof rawPayload.submissionId === 'string' &&
+      rawPayload.submissionId.trim()
+        ? rawPayload.submissionId.trim()
+        : undefined;
+    const draftOrderId =
+      typeof rawPayload.orderId === 'string' && rawPayload.orderId.trim()
+        ? rawPayload.orderId.trim()
+        : undefined;
+    const cleanRaw = { ...rawPayload };
+    delete cleanRaw.submissionId;
+    delete cleanRaw.orderId;
+    return { draftSubmissionId, draftOrderId, cleanRaw };
+  }
+
+  async createOrder(key: string, rawPayload: Record<string, unknown>) {
+    const form = await this.getByKey(key);
+    if (!form.paymentEnabled) {
+      throw new BadRequestException('پرداخت آنلاین برای این فرم فعال نیست');
+    }
+
+    const { draftSubmissionId, draftOrderId, cleanRaw } =
+      this.extractDraftRefs(rawPayload);
+    const payload = normalizePartialOrderPayload(form.body, cleanRaw);
+
+    const phone = extractPhoneFromPayload(form, payload);
+    if (!phone) {
+      throw new BadRequestException('وارد کردن شماره موبایل الزامی است');
+    }
+
+    const phoneFieldDef = findFormPhoneFieldDef(form);
+    const phonePattern =
+      phoneFieldDef &&
+      typeof phoneFieldDef.pattern === 'string' &&
+      phoneFieldDef.pattern.trim() !== ''
+        ? phoneFieldDef.pattern.trim()
+        : null;
+    if (!isValidPhoneNumber(phone.normalized)) {
+      throw new BadRequestException('شماره موبایل واردشده معتبر نیست');
+    }
+    if (phonePattern) {
+      const re = new RegExp(phonePattern);
+      if (
+        !re.test(phone.normalized) &&
+        (!phone.canonical || !re.test(phone.canonical))
+      ) {
+        throw new BadRequestException('شماره موبایل واردشده معتبر نیست');
+      }
+    }
+
+    const phoneFieldName = resolveFormPhoneFieldName(form);
+    const storedPhone = phone.canonical || phone.normalized;
+    const order = await this.resolvePaymentOrder(form, payload);
+    const finalPayload: Record<string, unknown> = {
+      ...payload,
+      ...(phone.fieldName !== phoneFieldName
+        ? { [phone.fieldName]: storedPhone }
+        : {}),
+      [phoneFieldName]: storedPhone,
+      productId: order.product.id,
+      quantity: order.quantity,
+    };
+
+    const edgeNodeId = process.env.EDGE_NODE_ID || null;
+    const localEdgeNodeId = isEdge() ? null : edgeNodeId;
+
+    const { submission, payment } = await this.prisma.$transaction(
+      async (tx) => {
+        const draftPayment =
+          draftOrderId || draftSubmissionId
+            ? await tx.payment.findFirst({
+                where: {
+                  ...(draftOrderId
+                    ? { id: draftOrderId }
+                    : { submissionId: draftSubmissionId }),
+                  formId: form.id,
+                  status: 'PENDING',
+                  payCode: null,
+                },
+                include: { submission: true },
+              })
+            : null;
+
+        if (draftPayment) {
+          const existingPayload =
+            draftPayment.submission.payload &&
+            typeof draftPayment.submission.payload === 'object' &&
+            !Array.isArray(draftPayment.submission.payload)
+              ? (draftPayment.submission.payload as Record<string, unknown>)
+              : {};
+          const mergedPayload = { ...existingPayload, ...finalPayload };
+          const updatedSubmission = await tx.formSubmission.update({
+            where: { id: draftPayment.submissionId },
+            data: {
+              payload: mergedPayload as Prisma.InputJsonValue,
+              syncVersion: { increment: 1 },
+            },
+          });
+          const updatedPayment = await tx.payment.update({
+            where: { id: draftPayment.id },
+            data: {
+              productId: order.product.id,
+              quantity: order.quantity,
+              unitPrice: order.unitPrice,
+              unitSpecialPrice: order.unitSpecialPrice,
+              amount: order.amount,
+            },
+          });
+          if (isEdge()) {
+            await enqueueSubmissionSync(
+              tx,
+              updatedSubmission,
+              form.key,
+              edgeNodeId,
+              updatedPayment,
+            );
+          }
+          return { submission: updatedSubmission, payment: updatedPayment };
+        }
+
+        const createdSubmission = await tx.formSubmission.create({
+          data: {
+            formId: form.id,
+            edgeNodeId: localEdgeNodeId,
+            payload: finalPayload as Prisma.InputJsonValue,
+            otpStatus: form.otpEnabled ? 'UNVERIFIED' : 'NOT_REQUIRED',
+          },
+        });
+        const createdPayment = await tx.payment.create({
+          data: {
+            submissionId: createdSubmission.id,
+            formId: form.id,
+            productId: order.product.id,
+            edgeNodeId: localEdgeNodeId,
+            quantity: order.quantity,
+            unitPrice: order.unitPrice,
+            unitSpecialPrice: order.unitSpecialPrice,
+            amount: order.amount,
+            status: 'PENDING',
+          },
+        });
+        if (isEdge()) {
+          await enqueueSubmissionSync(
+            tx,
+            createdSubmission,
+            form.key,
+            edgeNodeId,
+            createdPayment,
+          );
+        }
+        return { submission: createdSubmission, payment: createdPayment };
+      },
+    );
+
+    return {
+      ok: true,
+      orderId: payment.id,
+      paymentId: payment.id,
+      submissionId: submission.id,
+      invoiceNumber: payment.invoiceNumber,
+      productId: order.product.id,
+      quantity: order.quantity,
+      amount: order.amount,
+      status: payment.status,
+    };
+  }
+
   async requestOtp(
     key: string,
     rawPayload: Record<string, unknown>,
@@ -454,7 +725,9 @@ export class FormEngineService {
       throw new BadRequestException('OTP is not enabled for this form');
     }
 
-    let payload = validateAndNormalizePayload(form.body, rawPayload);
+    const { draftSubmissionId, draftOrderId, cleanRaw } =
+      this.extractDraftRefs(rawPayload);
+    let payload = validateAndNormalizePayload(form.body, cleanRaw);
 
     const otpField = form.otpField || 'mobile';
     const mobile = this.normalizeMobile(payload[otpField]);
@@ -462,12 +735,15 @@ export class FormEngineService {
       throw new BadRequestException(`Field "${otpField}" is required`);
     }
 
+    let paymentOrder: Awaited<
+      ReturnType<FormEngineService['resolvePaymentOrder']>
+    > | null = null;
     if (form.paymentEnabled) {
-      const order = await this.resolvePaymentOrder(form, payload);
+      paymentOrder = await this.resolvePaymentOrder(form, payload);
       payload = {
         ...payload,
-        productId: order.product.id,
-        quantity: order.quantity,
+        productId: paymentOrder.product.id,
+        quantity: paymentOrder.quantity,
       };
     }
 
@@ -480,6 +756,74 @@ export class FormEngineService {
     const safePayload = { ...payload, [otpField]: mobile };
 
     const submission = await this.prisma.$transaction(async (tx) => {
+      if (form.paymentEnabled && paymentOrder && (draftOrderId || draftSubmissionId)) {
+        const draftPayment = await tx.payment.findFirst({
+          where: {
+            ...(draftOrderId
+              ? { id: draftOrderId }
+              : { submissionId: draftSubmissionId }),
+            formId: form.id,
+            status: 'PENDING',
+            payCode: null,
+            submission: { is: { otpStatus: 'UNVERIFIED' } },
+          },
+          include: { submission: true },
+        });
+
+        if (draftPayment) {
+          const existingPayload =
+            draftPayment.submission.payload &&
+            typeof draftPayment.submission.payload === 'object' &&
+            !Array.isArray(draftPayment.submission.payload)
+              ? (draftPayment.submission.payload as Record<string, unknown>)
+              : {};
+          const mergedPayload = { ...existingPayload, ...safePayload };
+          const updatedSubmission = await tx.formSubmission.update({
+            where: { id: draftPayment.submissionId },
+            data: {
+              payload: mergedPayload as Prisma.InputJsonValue,
+              syncVersion: { increment: 1 },
+            },
+          });
+          const updatedPayment = await tx.payment.update({
+            where: { id: draftPayment.id },
+            data: {
+              productId: paymentOrder.product.id,
+              quantity: paymentOrder.quantity,
+              unitPrice: paymentOrder.unitPrice,
+              unitSpecialPrice: paymentOrder.unitSpecialPrice,
+              amount: paymentOrder.amount,
+            },
+          });
+          await tx.otpChallenge.upsert({
+            where: { submissionId: updatedSubmission.id },
+            create: {
+              submissionId: updatedSubmission.id,
+              mobile,
+              codeHash: this.hashOtp(code),
+              expiresAt,
+            },
+            update: {
+              mobile,
+              codeHash: this.hashOtp(code),
+              expiresAt,
+              verifiedAt: null,
+              attempts: 0,
+            },
+          });
+          if (isEdge()) {
+            await enqueueSubmissionSync(
+              tx,
+              updatedSubmission,
+              form.key,
+              edgeNodeId,
+              updatedPayment,
+            );
+          }
+          return updatedSubmission;
+        }
+      }
+
       const created = await tx.formSubmission.create({
         data: {
           formId: form.id,
@@ -610,8 +954,9 @@ export class FormEngineService {
       const returnUrl = `https://${domain}/${form.slug}/verify`;
 
       const localEdgeNodeId = isEdge() ? null : edgeNodeId;
-      const payment = await this.prisma.payment.create({
-        data: {
+      const payment = await this.prisma.payment.upsert({
+        where: { submissionId: result.submission.id },
+        create: {
           submissionId: result.submission.id,
           formId: form.id,
           productId: order.product.id,
@@ -621,6 +966,13 @@ export class FormEngineService {
           unitSpecialPrice: order.unitSpecialPrice,
           amount: order.amount,
           status: 'PENDING',
+        },
+        update: {
+          productId: order.product.id,
+          quantity: order.quantity,
+          unitPrice: order.unitPrice,
+          unitSpecialPrice: order.unitSpecialPrice,
+          amount: order.amount,
         },
       });
 
@@ -636,12 +988,27 @@ export class FormEngineService {
         description: `پرداخت سفارش ${order.product.title}${qtySuffix} (${form.title})`,
       });
 
-      await this.prisma.payment.update({
-        where: { id: payment.id },
-        data: {
-          payCode: payResult.code,
-          clientRefId: payment.id,
-        },
+      await this.prisma.$transaction(async (tx) => {
+        const updatedPayment = await tx.payment.update({
+          where: { id: payment.id },
+          data: {
+            payCode: payResult.code,
+            clientRefId: payment.id,
+          },
+        });
+        if (isEdge()) {
+          const updatedSubmission = await tx.formSubmission.update({
+            where: { id: result.submission.id },
+            data: { syncVersion: { increment: 1 } },
+          });
+          await enqueueSubmissionSync(
+            tx,
+            updatedSubmission,
+            form.key,
+            edgeNodeId,
+            updatedPayment,
+          );
+        }
       });
 
       return {
@@ -676,7 +1043,9 @@ export class FormEngineService {
       );
     }
 
-    const payload = validateAndNormalizePayload(form.body, rawPayload);
+    const { draftSubmissionId, draftOrderId, cleanRaw } =
+      this.extractDraftRefs(rawPayload);
+    const payload = validateAndNormalizePayload(form.body, cleanRaw);
     const edgeNodeId = process.env.EDGE_NODE_ID || null;
     const localEdgeNodeId = isEdge() ? null : edgeNodeId;
 
@@ -685,6 +1054,58 @@ export class FormEngineService {
 
       const { submission, payment } = await this.prisma.$transaction(
         async (tx) => {
+          const draftPayment =
+            draftOrderId || draftSubmissionId
+              ? await tx.payment.findFirst({
+                  where: {
+                    ...(draftOrderId
+                      ? { id: draftOrderId }
+                      : { submissionId: draftSubmissionId }),
+                    formId: form.id,
+                    status: 'PENDING',
+                    payCode: null,
+                  },
+                  include: { submission: true },
+                })
+              : null;
+
+          if (draftPayment) {
+            const existingPayload =
+              draftPayment.submission.payload &&
+              typeof draftPayment.submission.payload === 'object' &&
+              !Array.isArray(draftPayment.submission.payload)
+                ? (draftPayment.submission.payload as Record<string, unknown>)
+                : {};
+            const mergedPayload = { ...existingPayload, ...payload };
+            const updatedSubmission = await tx.formSubmission.update({
+              where: { id: draftPayment.submissionId },
+              data: {
+                payload: mergedPayload as Prisma.InputJsonValue,
+                syncVersion: { increment: 1 },
+              },
+            });
+            const updatedPayment = await tx.payment.update({
+              where: { id: draftPayment.id },
+              data: {
+                productId: order.product.id,
+                quantity: order.quantity,
+                unitPrice: order.unitPrice,
+                unitSpecialPrice: order.unitSpecialPrice,
+                amount: order.amount,
+              },
+            });
+            if (isEdge()) {
+              await enqueueSubmissionSync(
+                tx,
+                updatedSubmission,
+                form.key,
+                edgeNodeId,
+                updatedPayment,
+              );
+            }
+            return { submission: updatedSubmission, payment: updatedPayment };
+          }
+
           const created = await tx.formSubmission.create({
             data: {
               formId: form.id,
@@ -933,6 +1354,10 @@ export class FormEngineService {
     } else if (filter.status === 'failed') {
       where.success = false;
     }
+    if (filter.kind) {
+      baseWhere.kind = filter.kind;
+      where.kind = filter.kind;
+    }
 
     const include = {
       submission: {
@@ -944,6 +1369,7 @@ export class FormEngineService {
               key: true,
               slug: true,
               webhookMethod: true,
+              abandonedWebhookMethod: true,
             },
           },
           edgeNode: { select: { title: true } },
@@ -1026,11 +1452,16 @@ export class FormEngineService {
     pageSize?: number,
     filter: FailedWebhookFilter = {},
   ) {
-    const baseWhere: Prisma.FormSubmissionWhereInput = {
-      webhookStatus: 'FAILED',
-    };
+    const failedStateOr: Prisma.FormSubmissionWhereInput[] = [
+      { webhookStatus: 'FAILED' },
+      {
+        abandonedWebhookStatus: 'FAILED',
+        NOT: { payment: { is: { status: 'COMPLETED' } } },
+      },
+    ];
+    const baseAnd: Prisma.FormSubmissionWhereInput[] = [{ OR: failedStateOr }];
     if (filter.formId) {
-      baseWhere.formId = filter.formId;
+      baseAnd.push({ formId: filter.formId });
     }
 
     const search = filter.q?.trim();
@@ -1038,6 +1469,7 @@ export class FormEngineService {
       const orConditions: Prisma.FormSubmissionWhereInput[] = [
         { id: { contains: search, mode: 'insensitive' } },
         { webhookLastError: { contains: search, mode: 'insensitive' } },
+        { abandonedWebhookLastError: { contains: search, mode: 'insensitive' } },
         { form: { title: { contains: search, mode: 'insensitive' } } },
         { form: { key: { contains: search, mode: 'insensitive' } } },
         {
@@ -1068,15 +1500,28 @@ export class FormEngineService {
         }
       }
 
-      baseWhere.OR = orConditions;
+      baseAnd.push({ OR: orConditions });
     }
 
-    const where: Prisma.FormSubmissionWhereInput = { ...baseWhere };
-    if (filter.type === 'payment') {
-      where.payment = { isNot: null };
+    const baseWhere: Prisma.FormSubmissionWhereInput = { AND: baseAnd };
+    const whereAnd: Prisma.FormSubmissionWhereInput[] = [...baseAnd];
+    if (filter.type === 'abandoned') {
+      whereAnd.push({
+        abandonedWebhookStatus: 'FAILED',
+        NOT: { payment: { is: { status: 'COMPLETED' } } },
+      });
+    } else if (filter.type === 'payment') {
+      whereAnd.push({
+        webhookStatus: 'FAILED',
+        payment: { isNot: null },
+      });
     } else if (filter.type === 'lead') {
-      where.payment = { is: null };
+      whereAnd.push({
+        webhookStatus: 'FAILED',
+        payment: { is: null },
+      });
     }
+    const where: Prisma.FormSubmissionWhereInput = { AND: whereAnd };
 
     const include = {
       form: {
@@ -1086,6 +1531,7 @@ export class FormEngineService {
           key: true,
           slug: true,
           webhookMethod: true,
+          abandonedWebhookMethod: true,
           paymentEnabled: true,
         },
       },
@@ -1102,9 +1548,10 @@ export class FormEngineService {
       },
       webhookInvocations: {
         orderBy: { createdAt: 'desc' },
-        take: 1,
+        take: 10,
         select: {
           id: true,
+          kind: true,
           attempt: true,
           requestUrl: true,
           requestBody: true,
@@ -1119,30 +1566,56 @@ export class FormEngineService {
     } satisfies Prisma.FormSubmissionInclude;
 
     const isPaginated = page !== undefined && pageSize !== undefined;
-    const [total, items, allTotal, paymentCount, distinctForms, attemptAgg] =
-      await this.prisma.$transaction([
-        this.prisma.formSubmission.count({ where }),
-        this.prisma.formSubmission.findMany({
-          where,
-          include,
-          orderBy: { updatedAt: 'desc' },
-          skip: isPaginated ? (page - 1) * pageSize : undefined,
-          take: isPaginated ? pageSize : undefined,
-        }),
-        this.prisma.formSubmission.count({ where: baseWhere }),
-        this.prisma.formSubmission.count({
-          where: { ...baseWhere, payment: { isNot: null } },
-        }),
-        this.prisma.formSubmission.findMany({
-          where: baseWhere,
-          distinct: ['formId'],
-          select: { formId: true },
-        }),
-        this.prisma.formSubmission.aggregate({
-          where: baseWhere,
-          _sum: { webhookAttempts: true },
-        }),
-      ]);
+    const [
+      total,
+      items,
+      allTotal,
+      paymentCount,
+      abandonedCount,
+      leadCount,
+      distinctForms,
+      attemptAgg,
+    ] = await this.prisma.$transaction([
+      this.prisma.formSubmission.count({ where }),
+      this.prisma.formSubmission.findMany({
+        where,
+        include,
+        orderBy: { updatedAt: 'desc' },
+        skip: isPaginated ? (page - 1) * pageSize : undefined,
+        take: isPaginated ? pageSize : undefined,
+      }),
+      this.prisma.formSubmission.count({ where: baseWhere }),
+      this.prisma.formSubmission.count({
+        where: {
+          AND: [...baseAnd, { webhookStatus: 'FAILED', payment: { isNot: null } }],
+        },
+      }),
+      this.prisma.formSubmission.count({
+        where: {
+          AND: [
+            ...baseAnd,
+            {
+              abandonedWebhookStatus: 'FAILED',
+              NOT: { payment: { is: { status: 'COMPLETED' } } },
+            },
+          ],
+        },
+      }),
+      this.prisma.formSubmission.count({
+        where: {
+          AND: [...baseAnd, { webhookStatus: 'FAILED', payment: { is: null } }],
+        },
+      }),
+      this.prisma.formSubmission.findMany({
+        where: baseWhere,
+        distinct: ['formId'],
+        select: { formId: true },
+      }),
+      this.prisma.formSubmission.aggregate({
+        where: baseWhere,
+        _sum: { webhookAttempts: true, abandonedWebhookAttempts: true },
+      }),
+    ]);
 
     return {
       items,
@@ -1155,9 +1628,12 @@ export class FormEngineService {
       stats: {
         total: allTotal,
         paymentCount,
-        leadCount: Math.max(0, allTotal - paymentCount),
+        abandonedCount,
+        leadCount,
         affectedFormsCount: distinctForms.length,
-        totalAttempts: attemptAgg._sum.webhookAttempts ?? 0,
+        totalAttempts:
+          (attemptAgg._sum.webhookAttempts ?? 0) +
+          (attemptAgg._sum.abandonedWebhookAttempts ?? 0),
       },
     };
   }
@@ -1282,6 +1758,7 @@ export class FormEngineService {
       sendUtmToWebhook?: boolean;
       sendUtmToSheet?: boolean;
       paymentEnabled?: boolean;
+      abandonedCartEnabled?: boolean;
       formProducts?: Array<{ productId: string }>;
       updatedAt: Date;
     },
@@ -1310,6 +1787,7 @@ export class FormEngineService {
         sendUtmToWebhook: form.sendUtmToWebhook,
         sendUtmToSheet: form.sendUtmToSheet,
         paymentEnabled: form.paymentEnabled,
+        abandonedCartEnabled: form.abandonedCartEnabled ?? false,
         productIds: form.formProducts?.map((fp) => fp.productId) || [],
       },
     };

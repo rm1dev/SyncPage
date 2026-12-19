@@ -91,6 +91,30 @@ export class CreateFormDto {
   paymentEnabled?: boolean;
 
   @IsOptional()
+  @IsBoolean()
+  abandonedCartEnabled?: boolean;
+
+  @IsOptional()
+  @IsString()
+  abandonedProfileId?: string | null;
+
+  @IsOptional()
+  @IsString()
+  abandonedWebhookUrl?: string | null;
+
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsIn(['GET', 'POST', 'PUT'])
+  abandonedWebhookMethod?: WebhookMethod;
+
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsWebhookHeaders()
+  abandonedWebhookHeaders?: Record<string, string>;
+
+  @IsOptional()
+  @IsString()
+  abandonedWebhookBodyTemplate?: string | null;
+
+  @IsOptional()
   @IsArray()
   productIds?: string[];
 }
@@ -170,6 +194,30 @@ export class UpdateFormDto {
   @IsOptional()
   @IsBoolean()
   paymentEnabled?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  abandonedCartEnabled?: boolean;
+
+  @IsOptional()
+  @IsString()
+  abandonedProfileId?: string | null;
+
+  @IsOptional()
+  @IsString()
+  abandonedWebhookUrl?: string | null;
+
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsIn(['GET', 'POST', 'PUT'])
+  abandonedWebhookMethod?: WebhookMethod;
+
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsWebhookHeaders()
+  abandonedWebhookHeaders?: Record<string, string>;
+
+  @IsOptional()
+  @IsString()
+  abandonedWebhookBodyTemplate?: string | null;
 
   @IsOptional()
   @IsArray()

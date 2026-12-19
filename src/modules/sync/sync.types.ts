@@ -38,6 +38,7 @@ export interface FormSyncPayload {
     sendUtmToWebhook?: boolean | null;
     sendUtmToSheet?: boolean | null;
     paymentEnabled?: boolean | null;
+    abandonedCartEnabled?: boolean | null;
     productIds?: string[] | null;
   };
 }

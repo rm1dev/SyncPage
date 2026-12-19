@@ -142,13 +142,14 @@ document.addEventListener('DOMContentLoaded', () => {
 
   const paymentCheckbox = document.getElementById('paymentEnabled');
   const paymentSettings = document.getElementById('payment-settings');
+  const abandonedHint = document.getElementById('abandoned-cart-integ-hint');
   if (paymentCheckbox) {
     paymentCheckbox.addEventListener('change', function () {
+      const checked = /** @type {HTMLInputElement} */ (this).checked;
       if (paymentSettings)
-        paymentSettings.style.display = /** @type {HTMLInputElement} */ (this)
-          .checked
-          ? 'block'
-          : 'none';
+        paymentSettings.style.display = checked ? 'block' : 'none';
+      if (abandonedHint)
+        abandonedHint.style.display = checked ? 'flex' : 'none';
       refreshLandingSnippets();
       if (window.__refreshIntegrationsUi) window.__refreshIntegrationsUi();
     });
@@ -394,6 +395,7 @@ document.addEventListener('DOMContentLoaded', () => {
   //  INTEGRATIONS: Guided UX (Forms Tab 3 + Profile Editor)
   // ===================================================================
   initIntegrationsExperience();
+  initAbandonedCartWebhookUi();
 
   // ===================================================================
   //  FORM-EDIT: Landing Snippets
@@ -1064,6 +1066,7 @@ const KNOWN_SYSTEM_VARS = new Set([
   'form_slug',
   'submission_id',
   'created_at',
+  'webhook_event',
   'invoice_id',
   'payment_invoice_id',
   'payment_id',
@@ -1075,6 +1078,7 @@ const KNOWN_SYSTEM_VARS = new Set([
   'payment_quantity',
   'payment_status',
   'payment_paid',
+  'payment_error',
   'payment_ref_id',
   'payment_card_number',
   'payment_verified_at',
@@ -1105,6 +1109,7 @@ const PAYMENT_ONLY_VARS = new Set([
   'payment_quantity',
   'payment_status',
   'payment_paid',
+  'payment_error',
   'payment_ref_id',
   'payment_card_number',
   'payment_verified_at',
@@ -1359,13 +1364,19 @@ function parseCurlCommand(rawCmd) {
   return { method, url, headers, body };
 }
 
-function renderSampleLiveRequest(urlTemplate, bodyTemplate, method) {
+function renderSampleLiveRequest(
+  urlTemplate,
+  bodyTemplate,
+  method,
+  sampleOverrides,
+) {
   const sample = {
     form_key: 'landing_order',
     form_title: 'فرم سفارش',
     form_slug: 'order',
     submission_id: '628811cf-f8f2-4c33-be02-96db4aa6b8bf',
     created_at: '2026-12-13T10:00:00.000Z',
+    webhook_event: 'payment_completed',
     invoice_id: 1001,
     payment_invoice_id: 1001,
     payment_id: '7ef7a2eb-ef53-4cf5-b79b-d1651faa36d2',
@@ -1377,6 +1388,7 @@ function renderSampleLiveRequest(urlTemplate, bodyTemplate, method) {
     payment_quantity: 2,
     payment_status: 'COMPLETED',
     payment_paid: 'yes',
+    payment_error: '',
     payment_ref_id: '123456789',
     payment_card_number: '603799******1234',
     payment_verified_at: '2026-12-13T10:01:00.000Z',
@@ -1403,6 +1415,7 @@ function renderSampleLiveRequest(urlTemplate, bodyTemplate, method) {
     gender: 'female',
     address: 'تهران، خیابان آزادی',
     postal_code: '1234567890',
+    ...(sampleOverrides || {}),
   };
   if (typeof getFieldsFromBuilder === 'function') {
     getFieldsFromBuilder().forEach((f) => {
@@ -1471,10 +1484,12 @@ function renderSampleLiveRequest(urlTemplate, bodyTemplate, method) {
     };
   }
   if (!bodyTemplate || !bodyTemplate.trim()) {
+    const isAbandonedPreview = sample.webhook_event === 'abandoned_cart';
     return {
       url: resolvedUrl || 'https://example.com/...',
       jsonText: JSON.stringify(
         {
+          ...(isAbandonedPreview ? { event: 'abandoned_cart' } : {}),
           formKey: sample.form_key,
           formTitle: sample.form_title,
           submissionId: sample.submission_id,
@@ -1492,8 +1507,9 @@ function renderSampleLiveRequest(urlTemplate, bodyTemplate, method) {
             quantity: sample.quantity,
             totalDiscount: sample.total_discount,
             amount: sample.payment_amount,
-            status: 'COMPLETED',
-            refId: sample.payment_ref_id,
+            status: sample.payment_status,
+            ...(isAbandonedPreview ? { paid: false, errorMessage: null } : {}),
+            refId: isAbandonedPreview ? null : sample.payment_ref_id,
           },
         },
         null,
@@ -1635,11 +1651,25 @@ function initIntegrationsExperience() {
         document.getElementById('paymentEnabled')
       )?.checked,
     );
-    const selectedProduct = /** @type {HTMLInputElement} */ (
-      document.querySelector('.product-item-checkbox:checked')
-    );
-    const productSku = selectedProduct?.getAttribute('data-sku')?.trim() || '';
-    return { fields, fieldSet, paymentEnabled, selectedProduct, productSku };
+    const selectedProducts = Array.from(
+      document.querySelectorAll('.product-item-checkbox:checked'),
+    ).map((el) => ({
+      id: /** @type {HTMLInputElement} */ (el).value,
+      title: el.getAttribute('data-title')?.trim() || '',
+      sku: el.getAttribute('data-sku')?.trim() || '',
+    }));
+    const selectedProduct = selectedProducts[0] || null;
+    const productSku = selectedProduct?.sku || '';
+    const missingSkuProducts = selectedProducts.filter((p) => !p.sku);
+    return {
+      fields,
+      fieldSet,
+      paymentEnabled,
+      selectedProduct,
+      selectedProducts,
+      productSku,
+      missingSkuProducts,
+    };
   }
 
   function autoAddMissingFields(missingNames) {
@@ -1835,14 +1865,23 @@ function initIntegrationsExperience() {
     if (p.usesPaymentVars) {
       if (state.paymentEnabled) {
         pills.push({ ok: true, text: '✓ پرداخت آنلاین فعال است' });
-        if (!state.selectedProduct) {
+        if (!state.selectedProducts.length) {
           blockingIssues++;
           pills.push({ ok: false, text: '⚠ محصولی در تب پرداخت انتخاب نشده' });
-        } else if (p.requiresSku && !state.productSku) {
+        } else if (p.requiresSku && state.missingSkuProducts.length > 0) {
           blockingIssues++;
-          pills.push({ ok: false, text: '⚠ محصول انتخابی کد SKU ندارد' });
+          pills.push({
+            ok: false,
+            text:
+              state.selectedProducts.length > 1
+                ? '⚠ یکی از محصولات انتخابی کد SKU ندارد'
+                : '⚠ محصول انتخابی کد SKU ندارد',
+          });
         } else if (p.requiresSku) {
-          pills.push({ ok: true, text: `✓ SKU محصول: ${state.productSku}` });
+          const skus = state.selectedProducts
+            .map((item) => item.sku)
+            .join('، ');
+          pills.push({ ok: true, text: `✓ SKU محصول: ${skus}` });
         }
       } else {
         blockingIssues++;
@@ -2308,11 +2347,13 @@ function initIntegrationsExperience() {
         } else if (
           SKU_ONLY_VARS.has(lower) &&
           state.paymentEnabled &&
-          state.selectedProduct &&
-          !state.productSku
+          state.selectedProducts.length > 0 &&
+          state.missingSkuProducts.length > 0
         ) {
           paymentError =
-            'در قالب از کد محصول (SKU) استفاده شده ولی محصول انتخاب‌شده SKU ندارد.';
+            state.selectedProducts.length > 1
+              ? 'در قالب از کد محصول (SKU) استفاده شده ولی یکی از محصولات انتخاب‌شده SKU ندارد.'
+              : 'در قالب از کد محصول (SKU) استفاده شده ولی محصول انتخاب‌شده SKU ندارد.';
         }
         return;
       }
@@ -2610,6 +2651,9 @@ function initIntegrationsExperience() {
     } else {
       evaluateManualStatus();
     }
+    if (window.__refreshAbandonedCartUi) {
+      window.__refreshAbandonedCartUi();
+    }
   }
 
   window.__refreshIntegrationsUi = refreshAllStatus;
@@ -2630,6 +2674,924 @@ function initIntegrationsExperience() {
     }
   } else {
     refreshAllStatus();
+  }
+}
+
+// =====================================================================
+//  Abandoned Cart Webhook Builder (Payment Tab)
+// =====================================================================
+
+function syncAbandonedWebhookHeaders() {
+  const input = /** @type {HTMLInputElement | null} */ (
+    document.getElementById('abandonedWebhookHeaderRows')
+  );
+  if (!input) return;
+  const rows = Array.from(
+    document.querySelectorAll('.abandoned-webhook-header-row'),
+  );
+  input.value = JSON.stringify(
+    rows.map((row) => ({
+      name: row.querySelector('.abandoned-webhook-header-name')?.value || '',
+      value: row.querySelector('.abandoned-webhook-header-value')?.value || '',
+    })),
+  );
+  const countPill = document.getElementById('abandoned-headers-count-pill');
+  if (countPill) {
+    const activeCount = rows.filter(
+      (r) =>
+        (r.querySelector('.abandoned-webhook-header-name')?.value || '').trim() !==
+        '',
+    ).length;
+    countPill.textContent = `${activeCount} هدر`;
+  }
+}
+
+function addAbandonedWebhookHeader(presetName = '', presetValue = '') {
+  const list = document.getElementById('abandoned-webhook-header-list');
+  if (!list || list.children.length >= 32) return;
+  const row = document.createElement('div');
+  row.className = 'grid-2 abandoned-webhook-header-row';
+  row.style.marginTop = '.5rem';
+
+  const nameInp = document.createElement('input');
+  nameInp.className = 'form-control abandoned-webhook-header-name';
+  nameInp.dir = 'ltr';
+  nameInp.setAttribute('aria-label', 'نام هدر');
+  nameInp.maxLength = 128;
+  nameInp.placeholder = 'Authorization';
+  nameInp.value = presetName;
+
+  const valWrap = document.createElement('div');
+  valWrap.style.cssText =
+    'display:flex; gap:.5rem; min-width:0; align-items:center;';
+
+  const valInp = document.createElement('input');
+  valInp.type = 'text';
+  valInp.className =
+    'form-control abandoned-webhook-header-value abandoned-webhook-target-input';
+  valInp.dir = 'ltr';
+  valInp.setAttribute('aria-label', 'مقدار هدر');
+  valInp.autocomplete = 'new-password';
+  valInp.maxLength = 4096;
+  valInp.value = presetValue;
+
+  const delBtn = document.createElement('button');
+  delBtn.type = 'button';
+  delBtn.className = 'btn btn-secondary btn-sm btn-remove-abandoned-header';
+  delBtn.textContent = 'حذف';
+
+  valWrap.appendChild(valInp);
+  valWrap.appendChild(delBtn);
+  row.appendChild(nameInp);
+  row.appendChild(valWrap);
+  list.appendChild(row);
+  syncAbandonedWebhookHeaders();
+  if (!presetName) nameInp.focus();
+  else valInp.focus();
+}
+
+function initAbandonedCartWebhookUi() {
+  const enabledCheckbox = /** @type {HTMLInputElement | null} */ (
+    document.getElementById('abandonedCartEnabled')
+  );
+  const settingsEl = document.getElementById('abandoned-cart-settings');
+  const profileIdInput = /** @type {HTMLInputElement | null} */ (
+    document.getElementById('abandonedProfileId')
+  );
+  const modeGrid = document.getElementById('abandoned-integ-mode-grid');
+  const profilePanel = document.getElementById('abandoned-mode-profile-panel');
+  const manualPanel = document.getElementById('abandoned-mode-manual-panel');
+  const profileCards = Array.from(
+    document.querySelectorAll('.abandoned-profile-card'),
+  );
+  const readinessCard = document.getElementById(
+    'abandoned-profile-readiness-card',
+  );
+  const methodInput = /** @type {HTMLInputElement | null} */ (
+    document.getElementById('abandonedWebhookMethod')
+  );
+  const urlInput = /** @type {HTMLInputElement | null} */ (
+    document.getElementById('abandonedWebhookUrl')
+  );
+  const bodyEl = /** @type {HTMLTextAreaElement | null} */ (
+    document.getElementById('abandonedWebhookBodyTemplate')
+  );
+
+  if (!enabledCheckbox || !settingsEl || !profileIdInput) return;
+
+  let currentVarCat = 'form';
+  let currentVarUnit = 'toman';
+  let currentCrmUnit = 'rial';
+  let currentMode = profileIdInput.value
+    ? 'profile'
+    : !urlInput?.value.trim() &&
+        !bodyEl?.value.trim() &&
+        document.querySelectorAll('.abandoned-webhook-header-row').length === 0 &&
+        profileCards.length > 0
+      ? 'profile'
+      : 'manual';
+  let lastFocusedTarget = bodyEl || urlInput;
+
+  const abandonedSampleOverrides = {
+    webhook_event: 'abandoned_cart',
+    payment_status: 'PENDING',
+    payment_paid: 'no',
+    payment_error: 'پرداخت در درگاه موفق نبوده است.',
+    payment_ref_id: '',
+    payment_card_number: '',
+    payment_verified_at: '',
+    payment_settled_at: '',
+  };
+
+  function getFormState() {
+    const fields =
+      typeof getFieldsFromBuilder === 'function' ? getFieldsFromBuilder() : [];
+    const fieldSet = new Set(fields.map((f) => String(f.name).toLowerCase()));
+    const paymentEnabled = Boolean(
+      /** @type {HTMLInputElement | null} */ (
+        document.getElementById('paymentEnabled')
+      )?.checked,
+    );
+    const selectedProducts = Array.from(
+      document.querySelectorAll('.product-item-checkbox:checked'),
+    ).map((el) => ({
+      id: /** @type {HTMLInputElement} */ (el).value,
+      sku: el.getAttribute('data-sku')?.trim() || '',
+    }));
+    const missingSkuProducts = selectedProducts.filter((p) => !p.sku);
+    return {
+      fields,
+      fieldSet,
+      paymentEnabled,
+      selectedProducts,
+      missingSkuProducts,
+    };
+  }
+
+  function autoAddMissingFields(missingNames) {
+    if (!missingNames.length || typeof addFieldRow !== 'function') return;
+    const { fieldSet } = getFormState();
+    let added = 0;
+    missingNames.forEach((rawName) => {
+      const lower = String(rawName).toLowerCase();
+      if (fieldSet.has(lower)) return;
+      const preset = KNOWN_FIELD_PRESETS[lower];
+      addFieldRow(
+        preset
+          ? { ...preset }
+          : { type: 'text', name: rawName, label: rawName, required: true },
+      );
+      fieldSet.add(lower);
+      added++;
+    });
+    if (added > 0) {
+      updateFieldCountBadge();
+      syncBuilderToHidden();
+      refreshLandingSnippets();
+      showToast(
+        `${added} فیلد موردنیاز با موفقیت به تب «فیلدها» اضافه شد.`,
+        'success',
+      );
+    }
+    if (window.__refreshIntegrationsUi) window.__refreshIntegrationsUi();
+    else refreshAll();
+  }
+
+  function setMode(mode) {
+    currentMode = mode;
+    modeGrid?.querySelectorAll('.integ-mode-card').forEach((card) => {
+      card.classList.toggle(
+        'active',
+        card.getAttribute('data-abandoned-integ-mode') === mode,
+      );
+    });
+    if (profilePanel)
+      profilePanel.style.display = mode === 'profile' ? 'block' : 'none';
+    if (manualPanel)
+      manualPanel.style.display = mode === 'manual' ? 'block' : 'none';
+    if (mode === 'manual') {
+      profileIdInput.value = '';
+      profileCards.forEach((c) => c.classList.remove('selected'));
+    }
+    refreshAll();
+  }
+
+  modeGrid?.querySelectorAll('.integ-mode-card').forEach((card) => {
+    card.addEventListener('click', () => {
+      const targetMode = card.getAttribute('data-abandoned-integ-mode');
+      if (
+        targetMode === 'profile' &&
+        !profileIdInput.value &&
+        profileCards.length > 0
+      ) {
+        selectProfileCard(profileCards[0]);
+      }
+      setMode(targetMode);
+    });
+  });
+
+  document
+    .getElementById('btn-abandoned-switch-to-manual-empty')
+    ?.addEventListener('click', () => setMode('manual'));
+
+  function getSelectedProfileData() {
+    if (!profileIdInput.value) return null;
+    const card = profileCards.find(
+      (c) => c.getAttribute('data-abandoned-profile-id') === profileIdInput.value,
+    );
+    if (!card) return null;
+    try {
+      return JSON.parse(card.getAttribute('data-profile') || '{}');
+    } catch {
+      return null;
+    }
+  }
+
+  function selectProfileCard(card) {
+    profileIdInput.value =
+      card.getAttribute('data-abandoned-profile-id') || '';
+    profileCards.forEach((c) => c.classList.toggle('selected', c === card));
+    evaluateProfileReadiness();
+  }
+
+  profileCards.forEach((card) => {
+    card.addEventListener('click', () => selectProfileCard(card));
+  });
+
+  let pendingMissingProfileFields = [];
+  function evaluateProfileReadiness() {
+    if (!readinessCard) return;
+    const p = getSelectedProfileData();
+    if (!p) {
+      readinessCard.style.display = 'none';
+      return;
+    }
+    readinessCard.style.display = 'block';
+    const titleEl = document.getElementById('abandoned-readiness-profile-title');
+    const subEl = document.getElementById(
+      'abandoned-readiness-profile-subtitle',
+    );
+    const summaryEl = document.getElementById(
+      'abandoned-readiness-status-summary',
+    );
+    const listEl = document.getElementById('abandoned-readiness-list');
+    const autoBtn = document.getElementById(
+      'btn-autoadd-missing-abandoned-profile',
+    );
+
+    if (titleEl) {
+      titleEl.textContent = `بررسی آمادگی فرم برای قالب سبد رهاشده «${p.name}»`;
+    }
+    const parts = [];
+    if (p.hasWebhook) {
+      parts.push(
+        `وب‌هوک ${p.webhookMethod || 'POST'} (${p.hasBodyTemplate ? 'قالب JSON سفارشی' : 'استاندارد'})`,
+      );
+    } else {
+      parts.push('فاقد آدرس وب‌هوک');
+    }
+    if (p.hasWebhookHeaders) {
+      parts.push(`${(p.webhookHeaderNames || []).length} هدر امنیتی`);
+    }
+    if (subEl) subEl.textContent = parts.join(' • ');
+
+    const state = getFormState();
+    const required = [...(p.requiredFormFields || [])];
+    const pills = [];
+    const missing = [];
+    required.forEach((fieldName) => {
+      const ok = state.fieldSet.has(fieldName.toLowerCase());
+      if (!ok) missing.push(fieldName);
+      pills.push({
+        ok,
+        text: ok ? `✓ فیلد ${fieldName}` : `⚠ فیلد ${fieldName} در فرم نیست`,
+      });
+    });
+
+    let blockingIssues = missing.length;
+    if (!p.hasWebhook) {
+      blockingIssues++;
+      pills.push({ ok: false, text: '⚠ این قالب آدرس وب‌هوک ندارد' });
+    }
+    if (p.requiresSku && state.missingSkuProducts.length > 0) {
+      blockingIssues++;
+      pills.push({
+        ok: false,
+        text: '⚠ یکی از محصولات انتخابی کد SKU ندارد',
+      });
+    }
+
+    pendingMissingProfileFields = missing;
+    if (autoBtn) {
+      autoBtn.style.display = missing.length > 0 ? 'inline-flex' : 'none';
+      autoBtn.textContent = `+ افزودن خودکار ${missing.length} فیلد ناقص به فرم`;
+    }
+    if (listEl) {
+      listEl.innerHTML = pills
+        .map(
+          (pill) =>
+            `<span class="readiness-pill ${pill.ok ? 'ok' : 'warn'}">${escapeHtml(pill.text)}</span>`,
+        )
+        .join('');
+    }
+    if (summaryEl) {
+      summaryEl.className =
+        'readiness-status-summary ' +
+        (blockingIssues === 0 ? 'is-ok' : 'is-warn');
+      summaryEl.textContent =
+        blockingIssues === 0
+          ? 'همه چیز آماده است! قالب انتخابی با این فرم هماهنگ است.'
+          : 'موارد علامت‌گذاری‌شده را برای اجرای بدون خطای وب‌هوک سبد رهاشده بررسی کنید.';
+    }
+  }
+
+  document
+    .getElementById('btn-autoadd-missing-abandoned-profile')
+    ?.addEventListener('click', () =>
+      autoAddMissingFields(pendingMissingProfileFields),
+    );
+
+  document
+    .getElementById('btn-detach-abandoned-profile')
+    ?.addEventListener('click', () => {
+      const p = getSelectedProfileData();
+      if (!p) return;
+      if (urlInput) urlInput.value = p.webhookUrl || '';
+      setMethod(p.webhookMethod || 'POST');
+      if (bodyEl) bodyEl.value = p.webhookBodyTemplate || '';
+      detectInitialBodyMode();
+      setMode('manual');
+      showToast(
+        p.hasWebhookHeaders
+          ? 'تنظیمات کپی شد. توجه: هدرهای امنیتی قالب را در صورت نیاز مجدد وارد کنید.'
+          : 'تنظیمات قالب برای ویرایش اختصاصی سبد رهاشده کپی شد.',
+        'success',
+      );
+    });
+
+  function setMethod(method) {
+    const normalized = ['GET', 'POST', 'PUT'].includes(
+      String(method).toUpperCase(),
+    )
+      ? String(method).toUpperCase()
+      : 'POST';
+    if (methodInput) methodInput.value = normalized;
+    document.querySelectorAll('.abandoned-method-btn').forEach((btn) => {
+      btn.classList.toggle(
+        'active',
+        btn.getAttribute('data-abandoned-method') === normalized,
+      );
+    });
+    const bodyGroup = document.getElementById(
+      'abandoned-webhook-body-template-group',
+    );
+    if (bodyGroup)
+      bodyGroup.style.display = normalized === 'GET' ? 'none' : 'flex';
+    const hint = document.getElementById('abandoned-webhook-method-hint');
+    if (hint) {
+      hint.innerHTML =
+        normalized === 'GET'
+          ? 'در روش <strong>GET</strong> بدنه‌ای ارسال نمی‌شود و متغیرها در آدرس وب‌هوک جایگذاری می‌شوند.'
+          : 'در روش <strong>' +
+            normalized +
+            '</strong> اطلاعات در بدنهٔ درخواست (JSON) ارسال می‌شوند. روی هر متغیر پایین کلیک کنید تا درج شود.';
+    }
+    refreshAll();
+  }
+
+  document.querySelectorAll('.abandoned-method-btn').forEach((btn) => {
+    btn.addEventListener('click', () =>
+      setMethod(btn.getAttribute('data-abandoned-method')),
+    );
+  });
+
+  function applyBodyMode(mode, preserveExisting = false) {
+    document.querySelectorAll('.abandoned-body-mode-card').forEach((c) => {
+      c.classList.toggle(
+        'active',
+        c.getAttribute('data-abandoned-body-mode') === mode,
+      );
+    });
+    const crmUnitWrap = document.getElementById(
+      'abandoned-crm-discount-unit-wrap',
+    );
+    const crmSummary = document.getElementById('abandoned-crm-mode-summary');
+    const editorWrap = document.getElementById(
+      'abandoned-webhook-body-editor-wrap',
+    );
+    const palette = document.getElementById('abandoned-var-palette');
+
+    if (mode === 'standard') {
+      if (!preserveExisting && bodyEl) bodyEl.value = '';
+      if (crmUnitWrap) crmUnitWrap.style.display = 'none';
+      if (crmSummary) crmSummary.style.display = 'none';
+      if (editorWrap) editorWrap.style.display = 'none';
+      if (palette) palette.style.display = 'none';
+    } else if (mode === 'crm') {
+      if (!preserveExisting && bodyEl) {
+        bodyEl.value = buildCrmWebhookTemplate(currentCrmUnit === 'rial');
+      }
+      if (crmUnitWrap) crmUnitWrap.style.display = 'inline-flex';
+      if (crmSummary) crmSummary.style.display = 'flex';
+      if (editorWrap) editorWrap.style.display = 'none';
+      if (palette) palette.style.display = 'none';
+    } else {
+      if (crmUnitWrap) crmUnitWrap.style.display = 'none';
+      if (crmSummary) crmSummary.style.display = 'none';
+      if (editorWrap) editorWrap.style.display = 'block';
+      if (palette) palette.style.display = 'block';
+    }
+    refreshAll();
+  }
+
+  function syncCrmUnitButtons() {
+    document.querySelectorAll('[data-abandoned-crm-unit]').forEach((b) => {
+      b.classList.toggle(
+        'active',
+        b.getAttribute('data-abandoned-crm-unit') === currentCrmUnit,
+      );
+    });
+  }
+
+  function detectInitialBodyMode() {
+    const val = (bodyEl?.value || '').trim();
+    if (!val) {
+      applyBodyMode('standard', true);
+    } else if (val === buildCrmWebhookTemplate(true).trim()) {
+      currentCrmUnit = 'rial';
+      syncCrmUnitButtons();
+      applyBodyMode('crm', true);
+    } else if (val === buildCrmWebhookTemplate(false).trim()) {
+      currentCrmUnit = 'toman';
+      syncCrmUnitButtons();
+      applyBodyMode('crm', true);
+    } else {
+      applyBodyMode('custom', true);
+    }
+  }
+
+  document.querySelectorAll('.abandoned-body-mode-card').forEach((card) => {
+    card.addEventListener('click', () => {
+      applyBodyMode(card.getAttribute('data-abandoned-body-mode'), false);
+    });
+  });
+
+  document
+    .getElementById('btn-edit-abandoned-crm-json')
+    ?.addEventListener('click', () => {
+      applyBodyMode('custom', true);
+      bodyEl?.focus();
+    });
+
+  document.querySelectorAll('[data-abandoned-crm-unit]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      currentCrmUnit = btn.getAttribute('data-abandoned-crm-unit') || 'rial';
+      syncCrmUnitButtons();
+      if (bodyEl) {
+        bodyEl.value = buildCrmWebhookTemplate(currentCrmUnit === 'rial');
+      }
+      refreshAll();
+    });
+  });
+
+  document
+    .getElementById('btn-format-abandoned-webhook-body')
+    ?.addEventListener('click', () => {
+      const raw = (bodyEl?.value || '').trim();
+      if (!raw) {
+        showToast('قالب بدنه خالی است.', 'danger');
+        return;
+      }
+      try {
+        dryRunJsonTemplate(raw);
+        showToast('ساختار JSON قالب معتبر است.', 'success');
+      } catch {
+        showToast(
+          'ساختار JSON معتبر نیست؛ کوتیشن‌ها و کاماها را بررسی کنید.',
+          'danger',
+        );
+      }
+      refreshAll();
+    });
+
+  document.addEventListener('focusin', (e) => {
+    const target = /** @type {HTMLElement} */ (e.target);
+    if (target?.classList?.contains('abandoned-webhook-target-input')) {
+      lastFocusedTarget = target;
+      const badge = document.getElementById('abandoned-var-target-badge');
+      if (badge) {
+        if (target.id === 'abandonedWebhookUrl') {
+          badge.textContent = 'مقصد درج: آدرس وب‌هوک';
+        } else if (target.id === 'abandonedWebhookBodyTemplate') {
+          badge.textContent = 'مقصد درج: بدنه JSON';
+        } else {
+          badge.textContent = 'مقصد درج: مقدار هدر';
+        }
+      }
+    }
+  });
+
+  document.querySelectorAll('[data-abandoned-var-cat]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      currentVarCat = btn.getAttribute('data-abandoned-var-cat') || 'form';
+      document
+        .querySelectorAll('[data-abandoned-var-cat]')
+        .forEach((b) => b.classList.toggle('active', b === btn));
+      renderVarChips();
+    });
+  });
+
+  document.querySelectorAll('[data-abandoned-var-unit]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      currentVarUnit = btn.getAttribute('data-abandoned-var-unit') || 'toman';
+      document
+        .querySelectorAll('[data-abandoned-var-unit]')
+        .forEach((b) => b.classList.toggle('active', b === btn));
+      renderVarChips();
+    });
+  });
+
+  function isInsideJsonQuotes(text, pos) {
+    let inStr = false;
+    for (let i = 0; i < pos; i++) {
+      if (text[i] === '\\') {
+        i++;
+        continue;
+      }
+      if (text[i] === '"') inStr = !inStr;
+    }
+    return inStr;
+  }
+
+  function insertChipToken(token, preferStringInJson) {
+    const target =
+      lastFocusedTarget && document.contains(lastFocusedTarget)
+        ? lastFocusedTarget
+        : bodyEl || urlInput;
+    if (!target) return;
+    const start = target.selectionStart ?? target.value.length;
+    const end = target.selectionEnd ?? target.value.length;
+    let insertion = token;
+    if (
+      target.id === 'abandonedWebhookBodyTemplate' &&
+      preferStringInJson &&
+      !isInsideJsonQuotes(target.value, start)
+    ) {
+      insertion = `"${token}"`;
+    }
+    target.value =
+      target.value.slice(0, start) + insertion + target.value.slice(end);
+    target.focus();
+    const nextPos = start + insertion.length;
+    target.setSelectionRange(nextPos, nextPos);
+    refreshAll();
+  }
+
+  function renderVarChips() {
+    const grid = document.getElementById('abandoned-var-chips-grid');
+    if (!grid) return;
+    const rial = currentVarUnit === 'rial';
+    let items = [];
+    if (currentVarCat === 'form') {
+      const formFields =
+        typeof getFieldsFromBuilder === 'function'
+          ? getFieldsFromBuilder()
+          : [];
+      items = formFields.map((f) => ({
+        title: f.label || f.name,
+        token: `$${f.name}$`,
+        quoteInJson: f.type !== 'number',
+      }));
+    } else if (currentVarCat === 'payment') {
+      items = [
+        { title: 'شماره فاکتور', token: '$invoice_id$', quoteInJson: false },
+        { title: 'کد محصول (SKU)', token: '$product_sku$', quoteInJson: false },
+        { title: 'تعداد سفارش', token: '$quantity$', quoteInJson: false },
+        {
+          title: 'وضعیت پرداخت (no)',
+          token: '$payment_paid$',
+          quoteInJson: true,
+        },
+        {
+          title: 'وضعیت تراکنش',
+          token: '$payment_status$',
+          quoteInJson: true,
+        },
+        {
+          title: 'متن خطای پرداخت',
+          token: '$payment_error$',
+          quoteInJson: true,
+        },
+        {
+          title: rial ? 'مبلغ سفارش (ریال)' : 'مبلغ سفارش (تومان)',
+          token: rial ? 'toRial($payment_amount$)' : '$payment_amount$',
+          quoteInJson: false,
+        },
+        {
+          title: rial ? 'جمع تخفیف (ریال)' : 'جمع تخفیف (تومان)',
+          token: rial ? '$total_discount_toRial$' : '$total_discount$',
+          quoteInJson: false,
+        },
+        {
+          title: 'آرایه محصولات CRM',
+          token: '$order_products_json$',
+          quoteInJson: false,
+        },
+        {
+          title: rial ? 'آرایه تخفیف CRM (ریال)' : 'آرایه تخفیف CRM (تومان)',
+          token: rial
+            ? '$discount_products_toRial_json$'
+            : '$discount_products_json$',
+          quoteInJson: false,
+        },
+      ];
+    } else {
+      items = [
+        { title: 'نوع رویداد', token: '$webhook_event$', quoteInJson: true },
+        { title: 'کلید فرم', token: '$form_key$', quoteInJson: true },
+        { title: 'عنوان فرم', token: '$form_title$', quoteInJson: true },
+        { title: 'شناسه ثبت', token: '$submission_id$', quoteInJson: true },
+        { title: 'زمان ثبت (ISO)', token: '$created_at$', quoteInJson: true },
+      ];
+    }
+    grid.innerHTML = '';
+    if (!items.length) {
+      grid.innerHTML =
+        '<span style="font-size:0.8rem; color:var(--text-muted);">هنوز فیلدی در تب «فیلدها» تعریف نشده است.</span>';
+      return;
+    }
+    items.forEach((item) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'var-chip';
+      btn.innerHTML = `<span>${escapeHtml(item.title)}</span><code dir="ltr">${escapeHtml(item.token)}</code>`;
+      btn.addEventListener('click', () =>
+        insertChipToken(item.token, item.quoteInJson),
+      );
+      grid.appendChild(btn);
+    });
+  }
+
+  let pendingMissingManualFields = [];
+  function evaluateManualStatus() {
+    const box = document.getElementById('abandoned-template-validation-box');
+    const msgEl = document.getElementById('abandoned-template-validation-msg');
+    const autoBtn = document.getElementById('btn-autoadd-missing-abandoned');
+    const method = (methodInput?.value || 'POST').toUpperCase();
+    const rawBody = method === 'GET' ? '' : (bodyEl?.value || '').trim();
+    const urlVal = (urlInput?.value || '').trim();
+
+    const preview = renderSampleLiveRequest(
+      urlVal,
+      rawBody,
+      method,
+      abandonedSampleOverrides,
+    );
+    const previewUrlEl = document.getElementById('abandoned-live-preview-url');
+    const previewJsonEl = document.getElementById(
+      'abandoned-live-preview-json',
+    );
+    if (previewUrlEl) previewUrlEl.textContent = `${method} ${preview.url}`;
+    if (previewJsonEl) previewJsonEl.textContent = preview.jsonText;
+
+    let jsonErr = false;
+    if (rawBody) {
+      try {
+        dryRunJsonTemplate(rawBody);
+      } catch {
+        jsonErr = true;
+      }
+    }
+    if (jsonErr) {
+      if (box && msgEl) {
+        box.style.display = 'flex';
+        box.className = 'validation-banner is-err';
+        msgEl.textContent =
+          'ساختار JSON بدنه معتبر نیست؛ کوتیشن‌ها، کاماها و آکولادها را بررسی کنید.';
+      }
+      if (autoBtn) autoBtn.style.display = 'none';
+      return;
+    }
+
+    const headerValues = Array.from(
+      document.querySelectorAll('.abandoned-webhook-header-value'),
+    )
+      .map((el) => /** @type {HTMLInputElement} */ (el).value)
+      .join(' ');
+    const usedVars = collectTemplateVarsInUi(
+      `${urlVal} ${headerValues} ${rawBody}`,
+    );
+    const state = getFormState();
+    const missing = [];
+    let skuError = '';
+    usedVars.forEach((v) => {
+      const lower = v.toLowerCase();
+      if (
+        KNOWN_SYSTEM_VARS.has(lower) ||
+        lower.startsWith('utm_') ||
+        lower.startsWith('sp_utm_')
+      ) {
+        if (
+          SKU_ONLY_VARS.has(lower) &&
+          state.selectedProducts.length > 0 &&
+          state.missingSkuProducts.length > 0
+        ) {
+          skuError =
+            'در قالب از کد محصول (SKU) استفاده شده ولی یکی از محصولات انتخاب‌شده SKU ندارد.';
+        }
+        return;
+      }
+      if (!state.fieldSet.has(lower)) missing.push(v);
+    });
+
+    pendingMissingManualFields = missing;
+    if (autoBtn) {
+      autoBtn.style.display = missing.length > 0 ? 'inline-flex' : 'none';
+      autoBtn.textContent = `+ افزودن خودکار ${missing.length} فیلد ناقص به فرم`;
+    }
+    if (box && msgEl) {
+      if (missing.length > 0 || skuError) {
+        box.style.display = 'flex';
+        box.className = 'validation-banner is-warn';
+        msgEl.textContent =
+          missing.length > 0
+            ? `فیلدهای زیر در تب «فیلدها» تعریف نشده‌اند: ${missing.join('، ')}`
+            : skuError;
+      } else if (rawBody || urlVal) {
+        box.style.display = 'flex';
+        box.className = 'validation-banner is-ok';
+        msgEl.textContent =
+          'همهٔ متغیرها با فیلدهای فرم هماهنگ و آمادهٔ ارسال هستند.';
+      } else {
+        box.style.display = 'none';
+      }
+    }
+  }
+
+  document
+    .getElementById('btn-autoadd-missing-abandoned')
+    ?.addEventListener('click', () =>
+      autoAddMissingFields(pendingMissingManualFields),
+    );
+
+  // Headers management
+  document
+    .querySelectorAll('[data-abandoned-preset-header]')
+    .forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const name = btn.getAttribute('data-abandoned-preset-header') || '';
+        const prefix = btn.getAttribute('data-abandoned-preset-prefix') || '';
+        addAbandonedWebhookHeader(name, prefix);
+        document
+          .getElementById('abandoned-webhook-headers-accordion')
+          ?.setAttribute('open', '');
+      });
+    });
+
+  document
+    .getElementById('btn-add-abandoned-header')
+    ?.addEventListener('click', () => addAbandonedWebhookHeader());
+
+  document.addEventListener('click', (event) => {
+    const target = /** @type {HTMLElement} */ (event.target);
+    const removeBtn = target.closest('.btn-remove-abandoned-header');
+    if (removeBtn) {
+      removeBtn.closest('.abandoned-webhook-header-row')?.remove();
+      syncAbandonedWebhookHeaders();
+      return;
+    }
+    const eyeBtn = target.closest('.btn-toggle-abandoned-secret');
+    if (eyeBtn) {
+      const inp = eyeBtn
+        .closest('.abandoned-webhook-header-row')
+        ?.querySelector('.abandoned-webhook-header-value');
+      if (inp) inp.type = inp.type === 'password' ? 'text' : 'password';
+    }
+  });
+
+  document.addEventListener('input', (e) => {
+    if (
+      /** @type {HTMLElement} */ (e.target)?.closest?.(
+        '#abandoned-webhook-header-editor',
+      )
+    ) {
+      syncAbandonedWebhookHeaders();
+      refreshAll();
+    }
+  });
+
+  [urlInput, bodyEl].forEach((el) => {
+    el?.addEventListener('input', refreshAll);
+  });
+
+  // cURL Import Modal
+  const curlDialog = /** @type {HTMLDialogElement | null} */ (
+    document.getElementById('abandoned-curl-import-dialog')
+  );
+  const curlInput = /** @type {HTMLTextAreaElement | null} */ (
+    document.getElementById('abandoned-curl-import-input')
+  );
+  const curlErrEl = document.getElementById('abandoned-curl-import-error');
+
+  document
+    .getElementById('btn-open-abandoned-curl-modal')
+    ?.addEventListener('click', () => {
+      if (curlErrEl) curlErrEl.style.display = 'none';
+      curlDialog?.showModal();
+    });
+  ['btn-close-abandoned-curl-modal', 'btn-cancel-abandoned-curl-modal'].forEach(
+    (id) => {
+      document
+        .getElementById(id)
+        ?.addEventListener('click', () => curlDialog?.close());
+    },
+  );
+  curlDialog?.addEventListener('click', (e) => {
+    if (e.target === curlDialog) curlDialog.close();
+  });
+
+  document
+    .getElementById('btn-apply-abandoned-curl')
+    ?.addEventListener('click', () => {
+      try {
+        const parsed = parseCurlCommand(curlInput?.value || '');
+        if (urlInput) urlInput.value = parsed.url;
+        setMethod(parsed.method);
+        if (parsed.headers.length > 0) {
+          const headerList = document.getElementById(
+            'abandoned-webhook-header-list',
+          );
+          if (headerList) headerList.innerHTML = '';
+          parsed.headers.forEach((h) =>
+            addAbandonedWebhookHeader(h.name, h.value),
+          );
+          document
+            .getElementById('abandoned-webhook-headers-accordion')
+            ?.setAttribute('open', '');
+        }
+        if (parsed.body && bodyEl) {
+          bodyEl.value = parsed.body;
+          applyBodyMode('custom', true);
+        } else if (parsed.method !== 'GET') {
+          applyBodyMode('standard', false);
+        }
+        curlDialog?.close();
+        showToast(
+          'دستور cURL با موفقیت روی وب‌هوک سبد رهاشده اعمال شد.',
+          'success',
+        );
+      } catch (err) {
+        if (curlErrEl) {
+          curlErrEl.style.display = 'block';
+          curlErrEl.textContent =
+            err instanceof Error ? err.message : 'خواندن دستور cURL ناموفق بود';
+        }
+      }
+    });
+
+  // Enable/disable toggle
+  enabledCheckbox.addEventListener('change', () => {
+    settingsEl.style.display = enabledCheckbox.checked ? 'block' : 'none';
+    refreshAll();
+  });
+
+  // Submit cleanup
+  const parentForm = document.getElementById('form-edit-form');
+  parentForm?.addEventListener('submit', () => {
+    syncAbandonedWebhookHeaders();
+    if (!enabledCheckbox.checked || currentMode === 'profile') {
+      if (!enabledCheckbox.checked) {
+        profileIdInput.value = '';
+      }
+      if (urlInput) urlInput.value = '';
+      if (bodyEl) bodyEl.value = '';
+      const hInput = /** @type {HTMLInputElement | null} */ (
+        document.getElementById('abandonedWebhookHeaderRows')
+      );
+      if (hInput) hInput.value = '[]';
+    }
+  });
+
+  function refreshAll() {
+    renderVarChips();
+    if (currentMode === 'profile') {
+      evaluateProfileReadiness();
+    } else {
+      evaluateManualStatus();
+    }
+  }
+
+  window.__refreshAbandonedCartUi = refreshAll;
+  syncAbandonedWebhookHeaders();
+  setMethod(methodInput?.value || 'POST');
+  detectInitialBodyMode();
+  setMode(currentMode);
+  if (
+    currentMode === 'profile' &&
+    !profileIdInput.value &&
+    profileCards.length > 0
+  ) {
+    selectProfileCard(profileCards[0]);
   }
 }
 
@@ -2670,6 +3632,39 @@ function refreshLandingSnippets() {
   const formId = `sp-form-${sanitizeId(key)}`;
   htmlEl.textContent = buildLandingFormHtml(formId, fields);
   scriptEl.textContent = buildLandingFormScript(formId, key);
+
+  const createOrderBlock = document.getElementById(
+    'snippet-create-order-block',
+  );
+  const createOrderEl = document.getElementById('snippet-create-order');
+  const paymentEnabled = Boolean(
+    /** @type {HTMLInputElement | null} */ (
+      document.getElementById('paymentEnabled')
+    )?.checked,
+  );
+  if (createOrderBlock) {
+    createOrderBlock.style.display = paymentEnabled ? 'block' : 'none';
+  }
+  if (createOrderEl && paymentEnabled) {
+    const firstChecked = /** @type {HTMLInputElement | null} */ (
+      document.querySelector('.product-item-checkbox:checked')
+    );
+    const productLine = firstChecked
+      ? `\n  productId: ${JSON.stringify(firstChecked.value)},`
+      : `\n  // productId: 'PRODUCT_ID_HERE', // در حالت چندمحصولی الزامی`;
+    createOrderEl.textContent = `// مرحله ۱: ثبت شماره موبایل و ایجاد سفارش در وضعیت «در انتظار پرداخت»
+var orderRes = await fetch(${JSON.stringify('/api/forms/' + key + '/orders')} + window.location.search, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({
+    mobile: '09123456789',${productLine}
+    quantity: 1,
+  }),
+});
+var orderData = await orderRes.json();
+// { ok: true, orderId, paymentId, submissionId, invoiceNumber, status: 'PENDING', amount }
+// در مرحله بعد می‌توانید submissionId: orderData.submissionId را همراه با سایر فیلدها به /submit یا /otp بفرستید.`;
+  }
 }
 
 function sanitizeId(value) {
@@ -2802,14 +3797,33 @@ function buildLandingFormHtml(formId, fields) {
     document.getElementById('paymentEnabled')
   )?.checked;
   if (paymentEnabled) {
-    const checkedProduct = /** @type {HTMLInputElement} */ (
-      document.querySelector('.product-item-checkbox:checked')
+    const checkedProducts = Array.from(
+      document.querySelectorAll('.product-item-checkbox:checked'),
     );
-    const firstPid = checkedProduct ? checkedProduct.value : 'PRODUCT_ID_HERE';
-    parts.push(`  <!-- شناسه محصول انتخابی جهت پرداخت آنلاین -->`);
-    parts.push(
-      `  <input type="hidden" name="productId" value="${escapeAttr(firstPid)}" />`,
-    );
+    if (checkedProducts.length <= 1) {
+      const checkedProduct = /** @type {HTMLInputElement | undefined} */ (
+        checkedProducts[0]
+      );
+      const firstPid = checkedProduct
+        ? checkedProduct.value
+        : 'PRODUCT_ID_HERE';
+      parts.push(`  <!-- شناسه محصول انتخابی جهت پرداخت آنلاین -->`);
+      parts.push(
+        `  <input type="hidden" name="productId" value="${escapeAttr(firstPid)}" />`,
+      );
+    } else {
+      const opts = checkedProducts
+        .map((el) => {
+          const pid = /** @type {HTMLInputElement} */ (el).value;
+          const title = el.getAttribute('data-title')?.trim() || pid;
+          return `      <option value="${escapeAttr(pid)}">${escapeHtmlText(title)}</option>`;
+        })
+        .join('\n');
+      parts.push(`  <!-- انتخاب یکی از محصولات مجاز فرم جهت پرداخت آنلاین -->`);
+      parts.push(
+        `  <label>\n    انتخاب محصول\n    <select name="productId" required>\n${opts}\n    </select>\n  </label>`,
+      );
+    }
     if (!hasQuantityField) {
       parts.push(
         `  <label>\n    تعداد\n    <input type="number" name="quantity" min="1" value="1" required />\n  </label>`,
@@ -3712,6 +4726,7 @@ function initWebhookHistory() {
   const exportLink = document.getElementById('webhook-history-export');
   const statusTabs = root.querySelector('.wh-status-tabs');
   const formSelect = document.getElementById('webhook-filter-form');
+  const kindSelect = document.getElementById('webhook-filter-kind');
   const searchInput = document.getElementById('webhook-filter-search');
   const pageSizeSelect = document.getElementById('webhook-page-size');
 
@@ -3723,12 +4738,17 @@ function initWebhookHistory() {
 
   const initialParams = new URLSearchParams(window.location.search);
   const initialStatus = initialParams.get('status') || '';
+  const initialKind = initialParams.get('kind') || '';
 
   let page = 1;
   let pageSize = Number(pageSizeSelect?.value || 20) || 20;
   let status =
     initialStatus === 'success' || initialStatus === 'failed'
       ? initialStatus
+      : '';
+  let kind =
+    initialKind === 'STANDARD' || initialKind === 'ABANDONED_CART'
+      ? initialKind
       : '';
   let formId = initialParams.get('formId') || '';
   let q = initialParams.get('q') || '';
@@ -3750,6 +4770,9 @@ function initWebhookHistory() {
     formSelect.value = formId;
     if (formSelect.tomselect) formSelect.tomselect.setValue(formId, true);
   }
+  if (kindSelect && kind) {
+    kindSelect.value = kind;
+  }
   if (searchInput && q) {
     searchInput.value = q;
   }
@@ -3761,6 +4784,7 @@ function initWebhookHistory() {
       params.set('pageSize', String(pageSize));
     }
     if (status) params.set('status', status);
+    if (kind) params.set('kind', kind);
     if (formId) params.set('formId', formId);
     if (q) params.set('q', q);
     return params.toString();
@@ -3868,6 +4892,11 @@ function initWebhookHistory() {
               <button type="button" class="wh-copy-btn" data-wh-copy="submission" data-wh-id="${U.escapeText(item.id)}" style="padding: 0.12rem 0.45rem; font-size: 0.7rem;">کپی</button>
             </span>
             <span class="wh-meta-chip">تلاش: <strong>#${Number(item.attempt).toLocaleString('fa-IR')}</strong></span>
+            ${
+              item.kind === 'ABANDONED_CART'
+                ? '<span class="wh-kind-badge">سبد خرید رهاشده</span>'
+                : ''
+            }
             <span class="wh-meta-chip">نود: <strong>${U.escapeText(item.nodeTitle)}</strong></span>
             <span class="wh-meta-chip">وضعیت HTTP: <strong>${item.responseStatus ? U.escapeText(item.responseStatus) : '—'}</strong></span>
             <span class="wh-meta-chip">زمان پاسخ: <strong>${item.durationMs !== null && item.durationMs !== undefined ? `${Number(item.durationMs).toLocaleString('fa-IR')} ms` : '—'}</strong></span>
@@ -3963,6 +4992,10 @@ function initWebhookHistory() {
         const paymentTag = item.payment
           ? `<span class="wh-payment-tag">فاکتور #${Number(item.payment.invoiceNumber).toLocaleString('fa-IR')}</span>`
           : '';
+        const kindTag =
+          item.kind === 'ABANDONED_CART'
+            ? `<span class="wh-kind-badge">سبد خرید رهاشده</span>`
+            : '';
 
         const mainRow = `<tr class="wh-row ${isExpanded ? 'is-expanded' : ''}" data-wh-id="${U.escapeText(item.id)}">
           <td>
@@ -3978,6 +5011,7 @@ function initWebhookHistory() {
                 <span>تلاش ${Number(item.attempt).toLocaleString('fa-IR')}</span>
                 <span>·</span>
                 <span>${U.escapeText(item.nodeTitle)}</span>
+                ${kindTag}
                 ${paymentTag}
               </div>
             </div>
@@ -4108,6 +5142,13 @@ function initWebhookHistory() {
     });
   }
 
+  if (kindSelect) {
+    kindSelect.addEventListener('change', () => {
+      kind = kindSelect.value || '';
+      void load(1);
+    });
+  }
+
   if (pageSizeSelect) {
     pageSizeSelect.addEventListener('change', () => {
       pageSize = Number(pageSizeSelect.value || 20) || 20;
@@ -4169,7 +5210,11 @@ function initFailedWebhooks() {
   let page = 1;
   let pageSize = Number(pageSizeSelect?.value || 20) || 20;
   let type =
-    initialType === 'payment' || initialType === 'lead' ? initialType : '';
+    initialType === 'payment' ||
+    initialType === 'abandoned' ||
+    initialType === 'lead'
+      ? initialType
+      : '';
   let formId = initialParams.get('formId') || '';
   let q = initialParams.get('q') || '';
   let searchTimer = null;
@@ -4455,8 +5500,12 @@ function initFailedWebhooks() {
         }
 
         const paymentTag = item.payment
-          ? `<span class="wh-payment-tag">پرداخت آنلاین · فاکتور #${Number(item.payment.invoiceNumber).toLocaleString('fa-IR')}</span>`
+          ? `<span class="wh-payment-tag">${item.webhookKind === 'ABANDONED_CART' ? 'سبد رهاشده' : 'پرداخت آنلاین'} · فاکتور #${Number(item.payment.invoiceNumber).toLocaleString('fa-IR')}</span>`
           : '';
+        const kindTag =
+          item.webhookKind === 'ABANDONED_CART'
+            ? `<span class="wh-kind-badge">سبد خرید رهاشده</span>`
+            : '';
 
         const mainRow = `<tr class="wh-row ${isExpanded ? 'is-expanded' : ''}" data-wh-id="${U.escapeText(item.id)}">
           <td>
@@ -4473,6 +5522,7 @@ function initFailedWebhooks() {
               <span class="wh-form-title" title="${U.escapeText(item.formTitle)}">${U.escapeText(item.formTitle)}</span>
               <div class="wh-form-sub">
                 <span>${U.escapeText(item.nodeTitle)}</span>
+                ${kindTag}
                 ${paymentTag}
               </div>
             </div>
@@ -4658,8 +5708,12 @@ function initFailedWebhooks() {
 
       void (async () => {
         try {
+          const item = itemsById.get(id);
+          const kindQuery = item?.webhookKind
+            ? `?kind=${encodeURIComponent(item.webhookKind)}`
+            : '';
           const res = await fetch(
-            `/spadmin/failed-webhooks/${encodeURIComponent(id)}/retry`,
+            `/spadmin/failed-webhooks/${encodeURIComponent(id)}/retry${kindQuery}`,
             {
               method: 'POST',
               headers: {
@@ -4709,6 +5763,13 @@ function initFailedWebhooks() {
   if (formSelect) {
     formSelect.addEventListener('change', () => {
       formId = formSelect.value || '';
+      void load(1);
+    });
+  }
+
+  if (kindSelect) {
+    kindSelect.addEventListener('change', () => {
+      kind = kindSelect.value || '';
       void load(1);
     });
   }

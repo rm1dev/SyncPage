@@ -191,6 +191,13 @@ export class SyncConsumerController {
             sendUtmToWebhook: payload.form.sendUtmToWebhook ?? true,
             sendUtmToSheet: payload.form.sendUtmToSheet ?? true,
             paymentEnabled: payload.form.paymentEnabled || false,
+            ...(payload.form.abandonedCartEnabled !== undefined
+              ? {
+                  abandonedCartEnabled: Boolean(
+                    payload.form.abandonedCartEnabled,
+                  ),
+                }
+              : {}),
           },
           update: {
             title: payload.form.title,
@@ -219,6 +226,13 @@ export class SyncConsumerController {
             sendUtmToWebhook: payload.form.sendUtmToWebhook ?? true,
             sendUtmToSheet: payload.form.sendUtmToSheet ?? true,
             paymentEnabled: payload.form.paymentEnabled || false,
+            ...(payload.form.abandonedCartEnabled !== undefined
+              ? {
+                  abandonedCartEnabled: Boolean(
+                    payload.form.abandonedCartEnabled,
+                  ),
+                }
+              : {}),
           },
         });
 

@@ -14,6 +14,7 @@ import {
   SYSTEM_WEBHOOK_VARIABLES,
   validateJsonBodyTemplate,
 } from './webhook-template';
+import { hasFormPhoneField } from './phone.util';
 
 export const ALLOWED_FIELD_TYPES = new Set([
   'text',
@@ -53,15 +54,120 @@ function optionalFiniteNumber(value: unknown): number | undefined {
   return Number.isFinite(n) ? n : undefined;
 }
 
+function validateWebhookConfig(
+  label: string,
+  input: {
+    url?: string | null;
+    method?: string;
+    headers?: unknown;
+    bodyTemplate?: string | null;
+    paymentEnabled?: boolean;
+    attachedProducts: Array<{ id: string; sku: string | null }>;
+    fieldNamesLower: Set<string>;
+  },
+): void {
+  const method = webhookMethod(input.method);
+  const headers = webhookHeaders(input.headers ?? {});
+  const isJson = isJsonContentType(headers);
+
+  if (input.url && input.url.trim()) {
+    const renderedUrl = renderWebhookUrl(
+      input.url.trim(),
+      createValidationDummyContext(),
+    );
+    let parsedUrl: URL;
+    try {
+      parsedUrl = new URL(renderedUrl);
+    } catch {
+      throw new BadRequestException(
+        `آدرس ${label} نامعتبر است (باید با http:// یا https:// شروع شود)`,
+      );
+    }
+    if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
+      throw new BadRequestException(
+        `پروتکل آدرس ${label} باید http یا https باشد`,
+      );
+    }
+  }
+
+  if (input.bodyTemplate?.trim() && method !== 'GET' && isJson) {
+    validateJsonBodyTemplate(input.bodyTemplate);
+  }
+
+  const referencedVars = new Set<string>();
+  if (input.url) {
+    for (const v of extractTemplateVariables(input.url)) {
+      referencedVars.add(v);
+    }
+  }
+  for (const val of Object.values(headers)) {
+    for (const v of extractTemplateVariables(val)) {
+      referencedVars.add(v);
+    }
+  }
+  if (method !== 'GET' && input.bodyTemplate) {
+    for (const v of extractTemplateVariables(input.bodyTemplate)) {
+      referencedVars.add(v);
+    }
+  }
+
+  const missingFields: string[] = [];
+  for (const rawVar of referencedVars) {
+    const lower = rawVar.toLowerCase();
+    if (SYSTEM_WEBHOOK_VARIABLES.has(lower)) continue;
+    if (lower.startsWith('utm_') || lower.startsWith('sp_utm_')) continue;
+
+    if (PAYMENT_WEBHOOK_VARIABLES.has(lower)) {
+      if (lower === 'quantity') {
+        if (!input.paymentEnabled && !input.fieldNamesLower.has('quantity')) {
+          missingFields.push(rawVar);
+        }
+        continue;
+      }
+      if (!input.paymentEnabled) {
+        throw new BadRequestException(
+          `در ${label} از متغیر پرداخت «${rawVar}» استفاده شده اما پرداخت آنلاین فرم غیرفعال است.`,
+        );
+      }
+      if (
+        SKU_REQUIRED_WEBHOOK_VARIABLES.has(lower) &&
+        input.attachedProducts.some((p) => !p.sku?.trim())
+      ) {
+        throw new BadRequestException(
+          `در قالب ${label} از کد محصول (SKU) استفاده شده، اما برای یکی از محصولات انتخاب‌شده SKU تعیین نشده است.`,
+        );
+      }
+      continue;
+    }
+
+    if (!input.fieldNamesLower.has(lower)) {
+      missingFields.push(rawVar);
+    }
+  }
+
+  if (missingFields.length > 0) {
+    throw new BadRequestException(
+      `فیلدهای زیر در ${label} استفاده شده‌اند اما در بخش «فیلدها»ی فرم تعریف نشده‌اند: ${[...new Set(missingFields)].join('، ')}`,
+    );
+  }
+}
+
 export function validateFormDefinition(input: {
   body: unknown;
+  otpField?: string | null;
   paymentEnabled?: boolean;
   productIds?: string[];
   attachedProduct?: { id: string; sku: string | null } | null;
+  attachedProducts?: Array<{ id: string; sku: string | null }>;
   webhookUrl?: string | null;
   webhookMethod?: string;
   webhookHeaders?: unknown;
   webhookBodyTemplate?: string | null;
+  abandonedCartEnabled?: boolean;
+  abandonedWebhookUrl?: string | null;
+  abandonedWebhookMethod?: string;
+  abandonedWebhookHeaders?: unknown;
+  abandonedWebhookBodyTemplate?: string | null;
 }): void {
   if (!Array.isArray(input.body)) {
     throw new BadRequestException(
@@ -158,111 +264,90 @@ export function validateFormDefinition(input: {
   }
 
   const productIds = [...new Set(input.productIds || [])];
+  const attachedProducts =
+    input.attachedProducts ??
+    (input.attachedProduct ? [input.attachedProduct] : []);
+
   if (input.paymentEnabled) {
     if (productIds.length === 0) {
       throw new BadRequestException(
-        'برای فرم دارای پرداخت آنلاین، انتخاب یک محصول الزامی است',
+        'برای فرم دارای پرداخت آنلاین، انتخاب حداقل یک محصول الزامی است',
       );
     }
-    if (productIds.length > 1) {
-      throw new BadRequestException(
-        'هر فرم فقط می‌تواند به یک محصول متصل باشد',
-      );
-    }
-    if (!input.attachedProduct) {
+    const foundIds = new Set(attachedProducts.map((p) => p.id));
+    if (productIds.some((id) => !foundIds.has(id))) {
       throw new BadRequestException('محصول انتخاب‌شده یافت نشد');
     }
-  } else if (productIds.length > 1) {
-    throw new BadRequestException(
-      'هر فرم حداکثر می‌تواند به یک محصول متصل باشد',
-    );
   }
 
-  const method = webhookMethod(input.webhookMethod);
-  const headers = webhookHeaders(input.webhookHeaders ?? {});
-  const isJson = isJsonContentType(headers);
+  validateWebhookConfig('وب‌هوک', {
+    url: input.webhookUrl,
+    method: input.webhookMethod,
+    headers: input.webhookHeaders,
+    bodyTemplate: input.webhookBodyTemplate,
+    paymentEnabled: input.paymentEnabled,
+    attachedProducts,
+    fieldNamesLower,
+  });
 
-  if (input.webhookUrl && input.webhookUrl.trim()) {
-    const renderedUrl = renderWebhookUrl(
-      input.webhookUrl.trim(),
-      createValidationDummyContext(),
-    );
-    let parsedUrl: URL;
-    try {
-      parsedUrl = new URL(renderedUrl);
-    } catch {
+  if (input.paymentEnabled && input.abandonedCartEnabled) {
+    if (!input.abandonedWebhookUrl?.trim()) {
       throw new BadRequestException(
-        'آدرس وب‌هوک نامعتبر است (باید با http:// یا https:// شروع شود)',
+        'برای فعال‌سازی وب‌هوک سبد خرید رهاشده، وارد کردن آدرس وب‌هوک یا انتخاب قالب اتصال الزامی است',
       );
     }
-    if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
+    if (!hasFormPhoneField({ otpField: input.otpField, body: input.body })) {
       throw new BadRequestException(
-        'پروتکل آدرس وب‌هوک باید http یا https باشد',
+        'برای فعال‌سازی سبد خرید رهاشده، تعریف حداقل یک فیلد شماره موبایل (مانند mobile یا فیلد از نوع tel) در فرم الزامی است',
       );
     }
+    validateWebhookConfig('وب‌هوک سبد خرید رهاشده', {
+      url: input.abandonedWebhookUrl,
+      method: input.abandonedWebhookMethod,
+      headers: input.abandonedWebhookHeaders,
+      bodyTemplate: input.abandonedWebhookBodyTemplate,
+      paymentEnabled: input.paymentEnabled,
+      attachedProducts,
+      fieldNamesLower,
+    });
+  }
+}
+
+export function normalizePartialOrderPayload(
+  body: unknown,
+  rawPayload: Record<string, unknown>,
+): Record<string, unknown> {
+  const payload: Record<string, unknown> = { ...rawPayload };
+  if (typeof payload.quantity === 'string') {
+    payload.quantity = normalizeDigits(payload.quantity.trim());
   }
 
-  if (input.webhookBodyTemplate?.trim() && method !== 'GET' && isJson) {
-    validateJsonBodyTemplate(input.webhookBodyTemplate);
-  }
-
-  const referencedVars = new Set<string>();
-  if (input.webhookUrl) {
-    for (const v of extractTemplateVariables(input.webhookUrl)) {
-      referencedVars.add(v);
-    }
-  }
-  for (const val of Object.values(headers)) {
-    for (const v of extractTemplateVariables(val)) {
-      referencedVars.add(v);
-    }
-  }
-  if (method !== 'GET' && input.webhookBodyTemplate) {
-    for (const v of extractTemplateVariables(input.webhookBodyTemplate)) {
-      referencedVars.add(v);
-    }
-  }
-
-  const missingFields: string[] = [];
-  for (const rawVar of referencedVars) {
-    const lower = rawVar.toLowerCase();
-    if (SYSTEM_WEBHOOK_VARIABLES.has(lower)) continue;
-    if (lower.startsWith('utm_') || lower.startsWith('sp_utm_')) continue;
-
-    if (PAYMENT_WEBHOOK_VARIABLES.has(lower)) {
-      if (lower === 'quantity') {
-        if (!input.paymentEnabled && !fieldNamesLower.has('quantity')) {
-          missingFields.push(rawVar);
-        }
-        continue;
-      }
-      if (!input.paymentEnabled) {
-        throw new BadRequestException(
-          `در وب‌هوک از متغیر پرداخت «${rawVar}» استفاده شده اما پرداخت آنلاین فرم غیرفعال است.`,
-        );
-      }
+  const fields = Array.isArray(body) ? (body as FormFieldDef[]) : [];
+  for (const field of fields) {
+    const name = typeof field.name === 'string' ? field.name.trim() : '';
+    if (!name) continue;
+    const type =
+      typeof field.type === 'string' ? field.type.toLowerCase() : 'text';
+    let val = payload[name];
+    if (typeof val === 'string') {
+      let s = val.trim();
       if (
-        SKU_REQUIRED_WEBHOOK_VARIABLES.has(lower) &&
-        input.attachedProduct &&
-        !input.attachedProduct.sku?.trim()
+        type !== 'password' &&
+        (type === 'number' ||
+          type === 'tel' ||
+          type === 'date' ||
+          (typeof field.pattern === 'string' && field.pattern.trim() !== ''))
       ) {
-        throw new BadRequestException(
-          'در قالب وب‌هوک از کد محصول (SKU) استفاده شده، اما برای محصول انتخاب‌شده SKU تعیین نشده است.',
-        );
+        s = normalizeDigits(s);
       }
-      continue;
-    }
-
-    if (!fieldNamesLower.has(lower)) {
-      missingFields.push(rawVar);
+      if (type === 'tel') {
+        s = s.replace(/[\s()-]/g, '');
+      }
+      val = s;
+      payload[name] = val;
     }
   }
-
-  if (missingFields.length > 0) {
-    throw new BadRequestException(
-      `فیلدهای زیر در وب‌هوک استفاده شده‌اند اما در بخش «فیلدها»ی فرم تعریف نشده‌اند: ${[...new Set(missingFields)].join('، ')}`,
-    );
-  }
+  return payload;
 }
 
 export function validateAndNormalizePayload(

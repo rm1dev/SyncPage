@@ -26,7 +26,7 @@ export class IntegrationProfileService {
     return this.prisma.integrationProfile.findMany({
       orderBy: { createdAt: 'desc' },
       include: {
-        _count: { select: { forms: true } },
+        _count: { select: { forms: true, abandonedCartForms: true } },
       },
     });
   }
@@ -35,7 +35,7 @@ export class IntegrationProfileService {
     const profile = await this.prisma.integrationProfile.findUnique({
       where: { id },
       include: {
-        _count: { select: { forms: true } },
+        _count: { select: { forms: true, abandonedCartForms: true } },
       },
     });
     if (!profile) throw new NotFoundException('Profile not found');
@@ -120,10 +120,18 @@ export class IntegrationProfileService {
 
     // قانون ویرایش: تمام فرم‌هایی که از این پروفایل استفاده کرده‌اند باید مقادیرشان آپدیت شود
     // و یک رکورد سینک برای آپدیت Edgeها ساخته شود
-    const linkedForms = await this.prisma.form.findMany({
-      where: { profileId: id },
-    });
-    if (linkedForms.length > 0) {
+    const [linkedMainForms, linkedAbandonedForms] = await Promise.all([
+      this.prisma.form.findMany({
+        where: { profileId: id },
+        select: { id: true },
+      }),
+      this.prisma.form.findMany({
+        where: { abandonedProfileId: id },
+        select: { id: true },
+      }),
+    ]);
+
+    if (linkedMainForms.length > 0) {
       await this.prisma.form.updateMany({
         where: { profileId: id },
         data: {
@@ -137,10 +145,26 @@ export class IntegrationProfileService {
           googleSheetMeta: updatedProfile.googleSheetMeta ?? Prisma.JsonNull,
         },
       });
+    }
 
+    if (linkedAbandonedForms.length > 0) {
+      await this.prisma.form.updateMany({
+        where: { abandonedProfileId: id },
+        data: {
+          abandonedWebhookUrl: updatedProfile.webhookUrl,
+          abandonedWebhookMethod: updatedProfile.webhookMethod,
+          abandonedWebhookHeaders:
+            (updatedProfile.webhookHeaders as Prisma.InputJsonValue) ??
+            Prisma.JsonNull,
+          abandonedWebhookBodyTemplate: updatedProfile.webhookBodyTemplate,
+        },
+      });
+    }
+
+    if (linkedMainForms.length > 0 || linkedAbandonedForms.length > 0) {
       // بازیابی مجدد فرم‌های آپدیت شده برای ارسال به Outbox
       const updatedForms = await this.prisma.form.findMany({
-        where: { profileId: id },
+        where: { OR: [{ profileId: id }, { abandonedProfileId: id }] },
         include: { category: true, formProducts: true },
       });
       for (const form of updatedForms) {
@@ -167,6 +191,7 @@ export class IntegrationProfileService {
             sendUtmToWebhook: form.sendUtmToWebhook,
             sendUtmToSheet: form.sendUtmToSheet,
             paymentEnabled: form.paymentEnabled,
+            abandonedCartEnabled: form.abandonedCartEnabled,
             productIds: form.formProducts?.map((fp) => fp.productId) || [],
           },
         });
@@ -179,7 +204,7 @@ export class IntegrationProfileService {
   async remove(id: string) {
     const profile = await this.getById(id);
 
-    if (profile._count.forms > 0) {
+    if (profile._count.forms > 0 || profile._count.abandonedCartForms > 0) {
       throw new BadRequestException(
         'این پروفایل در حال استفاده است و قابل حذف نیست. ابتدا آن را از فرم‌ها بردارید.',
       );

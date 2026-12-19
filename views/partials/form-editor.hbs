@@ -271,6 +271,13 @@
           </label>
         </div>
       </div>
+
+      <div id="abandoned-cart-integ-hint" class="alert alert-ok" style="display: {{#if form.paymentEnabled}}flex{{else}}none{{/if}}; margin-top: 1rem; background: rgba(245, 158, 11, 0.08); border-color: rgba(245, 158, 11, 0.3); color: var(--text-main);">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#f59e0b" stroke-width="2"><circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/><path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6"/></svg>
+        <div style="font-size: 0.85rem;">
+          تنظیمات <strong>وب‌هوک سبد خرید رهاشده</strong> در تب «پرداخت آنلاین» قرار دارد.
+        </div>
+      </div>
     </div>
   </div>
 
@@ -330,20 +337,20 @@
       <div id="payment-settings" style="display: {{#if form.paymentEnabled}}block{{else}}none{{/if}}; border-right: 2px solid var(--accent-primary); padding-right: 1rem; margin-bottom: 1rem;">
         <div class="form-group text-left">
           <div style="display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
-            <label class="form-label" style="margin: 0;">محصول متصل به این فرم (هر فرم حداکثر یک محصول):</label>
+            <label class="form-label" style="margin: 0;">محصولات مجاز برای این فرم (کاربر در لندینگ یکی را انتخاب می‌کند):</label>
             {{#if products.length}}
-              <button type="button" class="btn btn-subtle btn-sm" id="btn-clear-product">پاک کردن انتخاب</button>
+              <button type="button" class="btn btn-subtle btn-sm" id="btn-clear-product">پاک کردن انتخاب‌ها</button>
             {{/if}}
           </div>
           <small style="color: var(--text-muted); display: block; margin: 0.35rem 0 0.75rem;">
-            کاربر می‌تواند این محصول را در فرم به تعداد دلخواه (<code>quantity</code>) سفارش دهد. مبلغ نهایی از روی قیمت محصول × تعداد محاسبه می‌شود.
+            اگر یک محصول انتخاب کنید به‌صورت پیش‌فرض استفاده می‌شود. اگر چند محصول (مثلاً پک‌های مختلف) انتخاب کنید، کاربر در لندینگ با ارسال <code>productId</code> یکی از محصولات مجاز و تعداد دلخواه (<code>quantity</code>) را سفارش می‌دهد.
           </small>
 
           {{#if products.length}}
             <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 0.75rem; margin-top: 0.5rem;">
               {{#each products}}
                 <label style="display: flex; align-items: center; gap: 0.75rem; padding: 0.75rem 1rem; border: 1px solid var(--border-color); border-radius: 8px; background: rgba(255,255,255,0.03); cursor: pointer;">
-                  <input type="radio" name="productIds" value="{{id}}" class="product-item-checkbox" data-sku="{{sku}}" {{#if isAttached}}checked{{/if}} style="width: 18px; height: 18px; accent-color: var(--accent-primary);" />
+                  <input type="checkbox" name="productIds" value="{{id}}" class="product-item-checkbox" data-sku="{{sku}}" data-title="{{title}}" {{#if isAttached}}checked{{/if}} style="width: 18px; height: 18px; accent-color: var(--accent-primary);" />
                   <div style="flex: 1;">
                     <strong style="display: block; font-size: 0.95rem;">{{title}}</strong>
                     <div>
@@ -375,9 +382,125 @@
           <div>
             <strong style="display: block; margin-bottom: 0.35rem; color: #10b981;">نحوه اتصال به لندینگ و دریافت تعداد:</strong>
             <p style="font-size: 0.85rem; margin: 0; line-height: 1.6;">
-              در لندینگ، شناسه محصول با <code>&lt;input type="hidden" name="productId" value="..."&gt;</code> و تعداد با <code>&lt;input type="number" name="quantity" min="1" value="1"&gt;</code> ارسال می‌شود.
+              در حالت تک‌محصولی، شناسه محصول با <code>&lt;input type="hidden" name="productId" value="..."&gt;</code> ارسال می‌شود و در حالت چندمحصولی، لندینگ باید <code>productId</code> یکی از محصولات مجاز انتخاب‌شده را (مثلاً با <code>select</code> یا <code>radio</code>) به همراه <code>quantity</code> ارسال کند.
               پس از پرداخت موفق، کاربر به <code>/{{form.slug}}/verify</code> بازمی‌گردد و لندینگ می‌تواند فایل <code>verify.html</code> حاوی <code>&lt;div id="content-section"&gt;&lt;/div&gt;</code> داشته باشد.
             </p>
+          </div>
+        </div>
+
+        {{!-- ═══════════ Abandoned Cart Webhook Section ═══════════ --}}
+        <div class="abandoned-cart-section" style="margin-top: 1.75rem; padding-top: 1.5rem; border-top: 1px dashed var(--border-color);">
+          <div class="section-header" style="margin-bottom: 0.75rem;">
+            <span>وب‌هوک سبد خرید رهاشده (پرداخت ناموفق یا تکمیل‌نشده)</span>
+          </div>
+
+          <div class="form-group text-left" style="display: flex; align-items: center; gap: 0.5rem; flex-direction: row-reverse; justify-content: flex-end;">
+            <label class="form-label" for="abandonedCartEnabled" style="margin: 0; cursor: pointer;">فعال‌سازی وب‌هوک سبد خرید رهاشده</label>
+            <input type="checkbox" id="abandonedCartEnabled" name="abandonedCartEnabled" {{#if form.abandonedCartEnabled}}checked{{/if}} style="width: 18px; height: 18px; cursor: pointer; accent-color: #f59e0b;" />
+          </div>
+
+          <div id="abandoned-cart-settings" style="display: {{#if form.abandonedCartEnabled}}block{{else}}none{{/if}};">
+            <div class="alert alert-ok" style="background: rgba(245, 158, 11, 0.08); border-color: rgba(245, 158, 11, 0.3); color: var(--text-main); align-items: flex-start; margin-bottom: 1rem;">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#f59e0b" stroke-width="2" style="margin-top: 2px; flex-shrink: 0;"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+              <div style="font-size: 0.85rem; line-height: 1.65;">
+                <strong>قانون اجرا در ساعت ۳:۳۰ صبح (تهران):</strong>
+                اگر کاربر شماره موبایل خود را ثبت کند (از طریق <code>/api/forms/{{#if form.key}}{{form.key}}{{else}}:key{{/if}}/orders</code>، درخواست OTP، یا ثبت فرم) و تا ساعت ۳:۳۰ صبح هیچ پرداخت موفقی با آن شماره برای همان محصول ثبت نشده باشد، این وب‌هوک در ساعت ۳:۳۰ صبح همان بازه برایش فراخوانی می‌شود (مثال: ثبت در ۱۷:۳۰ روز ۸ دی یا ۰۲:۰۰ روز ۹ دی ← اجرا در ۰۳:۳۰ روز ۹ دی).
+              </div>
+            </div>
+
+            <input type="hidden" id="abandonedProfileId" name="abandonedProfileId" value="{{form.abandonedProfileId}}" />
+
+            <div class="integ-mode-grid" id="abandoned-integ-mode-grid">
+              <button type="button" class="integ-mode-card" data-abandoned-integ-mode="profile">
+                <div class="integ-mode-icon">
+                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+                </div>
+                <div class="integ-mode-text">
+                  <div class="integ-mode-title">
+                    <strong>استفاده از قالب آماده</strong>
+                    <span class="mode-tag">پیشنهادی</span>
+                  </div>
+                  <p>انتخاب از میان قالب‌های آمادهٔ وب‌هوک در بخش قالب‌های اتصال.</p>
+                </div>
+              </button>
+
+              <button type="button" class="integ-mode-card" data-abandoned-integ-mode="manual">
+                <div class="integ-mode-icon">
+                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+                </div>
+                <div class="integ-mode-text">
+                  <div class="integ-mode-title">
+                    <strong>تنظیم دستی و اختصاصی</strong>
+                    <span class="mode-tag">سفارشی</span>
+                  </div>
+                  <p>تعریف آدرس، متد، هدرها و قالب JSON دلخواه (یا وارد کردن از cURL) مخصوص سبد رهاشده.</p>
+                </div>
+              </button>
+            </div>
+
+            <div id="abandoned-mode-profile-panel" style="display: none;">
+              <div class="profile-picker-header">
+                <strong>۱. قالب اتصال سبد رهاشده را انتخاب کنید:</strong>
+                <a href="/spadmin/profiles/new" target="_blank" class="btn btn-subtle btn-sm">+ ساخت قالب جدید</a>
+              </div>
+
+              {{#if profiles.length}}
+                <div class="profile-picker-grid" id="abandoned-profile-picker-grid">
+                  {{#each profiles}}
+                    <button type="button"
+                      class="profile-card abandoned-profile-card {{#if (eq id ../form.abandonedProfileId)}}selected{{/if}}"
+                      data-abandoned-profile-id="{{id}}"
+                      data-profile="{{json this}}">
+                      <div class="profile-card-top">
+                        <strong>{{name}}</strong>
+                        <span class="profile-check-badge">✓ انتخاب‌شده</span>
+                      </div>
+                      <div class="profile-card-badges">
+                        {{#if hasWebhook}}
+                          <span class="mini-badge mini-badge-cyan">{{webhookMethod}}</span>
+                          {{#if hasBodyTemplate}}
+                            <span class="mini-badge">قالب JSON سفارشی</span>
+                          {{else}}
+                            <span class="mini-badge">وب‌هوک استاندارد</span>
+                          {{/if}}
+                        {{/if}}
+                      </div>
+                      {{#if webhookUrl}}
+                        <div class="profile-card-url" dir="ltr">{{webhookUrl}}</div>
+                      {{/if}}
+                    </button>
+                  {{/each}}
+                </div>
+              {{else}}
+                <div class="empty-profiles-box">
+                  <p>هنوز هیچ قالب آماده‌ای تعریف نشده است.</p>
+                  <button type="button" class="btn btn-secondary btn-sm" id="btn-abandoned-switch-to-manual-empty">تنظیم دستی وب‌هوک سبد رهاشده</button>
+                </div>
+              {{/if}}
+
+              <div class="readiness-card" id="abandoned-profile-readiness-card" style="display: none;">
+                <div class="readiness-card-header">
+                  <div>
+                    <strong id="abandoned-readiness-profile-title">بررسی آمادگی فرم برای قالب سبد رهاشده</strong>
+                    <p id="abandoned-readiness-profile-subtitle" style="font-size: 0.84rem; color: var(--text-muted); margin-top: 0.2rem;"></p>
+                  </div>
+                  <div style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
+                    <button type="button" class="btn btn-primary btn-sm" id="btn-autoadd-missing-abandoned-profile" style="display: none;">
+                      + افزودن خودکار فیلدهای ناقص به فرم
+                    </button>
+                    <button type="button" class="btn btn-secondary btn-sm" id="btn-detach-abandoned-profile">
+                      کپی و ویرایش اختصاصی
+                    </button>
+                  </div>
+                </div>
+                <div class="readiness-status-summary" id="abandoned-readiness-status-summary"></div>
+                <div class="readiness-list" id="abandoned-readiness-list"></div>
+              </div>
+            </div>
+
+            <div id="abandoned-mode-manual-panel" style="display: none;">
+              {{> abandoned-webhook-builder webhookUrl=form.abandonedWebhookUrl webhookMethod=form.abandonedWebhookMethod webhookBodyTemplate=form.abandonedWebhookBodyTemplate webhookHeaderNames=form.abandonedWebhookHeaderNames}}
+            </div>
           </div>
         </div>
       </div>
@@ -422,6 +545,22 @@
         </div>
         <div class="install-cmd-box snippet-code-box">
           <pre id="snippet-script" class="snippet-code" dir="ltr"></pre>
+        </div>
+      </div>
+
+      <div class="snippet-block mt-2" id="snippet-create-order-block" style="display: {{#if form.paymentEnabled}}block{{else}}none{{/if}};">
+        <div class="section-header" style="margin-bottom: 0.75rem;">
+          <span>ایجاد سفارش اولیه (ذخیره شماره موبایل در انتظار پرداخت)</span>
+          <button type="button" class="btn btn-secondary btn-copy" data-copy="#snippet-create-order" data-copy-toast="کد ایجاد سفارش کپی شد.">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+            <span>کپی کد</span>
+          </button>
+        </div>
+        <p style="color: var(--text-muted); font-size: 0.83rem; margin-bottom: 0.65rem;">
+          در مرحله اول فقط شماره موبایل (و در حالت چندمحصولی <code>productId</code>) را به این اندپوینت بفرستید تا سفارش در وضعیت «در انتظار پرداخت» ثبت شود. مقدار <code>submissionId</code> یا <code>orderId</code> برگشتی را می‌توانید در مرحله بعد به <code>/submit</code> یا <code>/otp</code> ارسال کنید تا همان سفارش به‌روزرسانی شود.
+        </p>
+        <div class="install-cmd-box snippet-code-box">
+          <pre id="snippet-create-order" class="snippet-code" dir="ltr"></pre>
         </div>
       </div>
     </div>

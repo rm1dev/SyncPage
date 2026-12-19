@@ -126,6 +126,7 @@ function createHarness(initialPayment: PaymentRecord) {
       }),
     },
     formSubmission: {
+      updateMany: jest.fn().mockResolvedValue({ count: 0 }),
       update: jest.fn().mockImplementation(() => {
         syncVersion += 1;
         return Promise.resolve({

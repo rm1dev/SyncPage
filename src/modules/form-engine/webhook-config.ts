@@ -66,8 +66,37 @@ export function IsWebhookHeaders() {
     });
 }
 
-export function safeForm<T extends { webhookHeaders?: unknown }>(form: T) {
-  const { webhookHeaders: headers, ...safe } = form;
+export function safeForm<
+  T extends { webhookHeaders?: unknown; abandonedWebhookHeaders?: unknown },
+>(form: T) {
+  const {
+    webhookHeaders: headers,
+    abandonedWebhookHeaders: abandonedHeaders,
+    ...safe
+  } = form;
+  const webhookHeaderNames =
+    headers && typeof headers === 'object' && !Array.isArray(headers)
+      ? Object.keys(headers)
+      : [];
+  const abandonedWebhookHeaderNames =
+    abandonedHeaders &&
+    typeof abandonedHeaders === 'object' &&
+    !Array.isArray(abandonedHeaders)
+      ? Object.keys(abandonedHeaders)
+      : [];
+  return {
+    ...safe,
+    webhookHeaderNames,
+    hasWebhookHeaders: webhookHeaderNames.length > 0,
+    abandonedWebhookHeaderNames,
+    hasAbandonedWebhookHeaders: abandonedWebhookHeaderNames.length > 0,
+  };
+}
+
+export function safeProfile<T extends { webhookHeaders?: unknown }>(
+  profile: T,
+) {
+  const { webhookHeaders: headers, ...safe } = profile;
   const webhookHeaderNames =
     headers && typeof headers === 'object' && !Array.isArray(headers)
       ? Object.keys(headers)
@@ -77,12 +106,6 @@ export function safeForm<T extends { webhookHeaders?: unknown }>(form: T) {
     webhookHeaderNames,
     hasWebhookHeaders: webhookHeaderNames.length > 0,
   };
-}
-
-export function safeProfile<T extends { webhookHeaders?: unknown }>(
-  profile: T,
-) {
-  return safeForm(profile);
 }
 
 export function webhookBodyTemplate(value: unknown): string | null {

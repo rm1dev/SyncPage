@@ -36,7 +36,13 @@ describe('WebhookService', () => {
   let prismaMock: {
     $transaction: jest.Mock;
     webhookInvocation: { create: jest.Mock; findFirst: jest.Mock };
-    formSubmission: { findUnique: jest.Mock; update: jest.Mock };
+    formSubmission: {
+      findUnique: jest.Mock;
+      update: jest.Mock;
+      updateMany: jest.Mock;
+    };
+    payment: { findMany: jest.Mock };
+    product: { findUnique: jest.Mock };
     outboxEvent: { findMany: jest.Mock; update: jest.Mock };
   };
 
@@ -101,6 +107,13 @@ describe('WebhookService', () => {
       formSubmission: {
         findUnique: jest.fn(),
         update: jest.fn().mockResolvedValue({}),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      },
+      payment: {
+        findMany: jest.fn().mockResolvedValue([]),
+      },
+      product: {
+        findUnique: jest.fn().mockResolvedValue(null),
       },
       outboxEvent: {
         findMany: jest.fn().mockResolvedValue([]),
@@ -633,6 +646,217 @@ describe('WebhookService', () => {
       requestBody: '{"invoice":105,"mobile":"09123456789"}',
       responseStatus: 400,
       responseBody: '{"errors":{"_":["قیمت انتخاب شده مجاز نیست"]}}',
+    });
+  });
+
+  it('dispatches abandoned cart webhook outbox with kind ABANDONED_CART and skips when paid', async () => {
+    const flushMicrotasks = async () => {
+      for (let i = 0; i < 20; i++) await Promise.resolve();
+    };
+
+    prismaMock.outboxEvent.findMany.mockResolvedValueOnce([
+      {
+        id: 'evt-ab-1',
+        payload: {
+          submissionId: 'sub-ab-1',
+          formId: 'form-1',
+          productId: 'prod-1',
+          phone: '09123456789',
+          cutoffKey: '2026-12-30',
+          windowStart: '2026-12-29T00:00:00.000Z',
+          windowEnd: '2026-12-30T00:00:00.000Z',
+        },
+        attempts: 0,
+      },
+    ]);
+    prismaMock.formSubmission.findUnique.mockResolvedValueOnce({
+      id: 'sub-ab-1',
+      createdAt: new Date('2026-12-29T14:00:00.000Z'),
+      payload: { mobile: '09123456789', productId: 'prod-1' },
+      payment: {
+        ...baseSubmission.payment,
+        status: 'FAILED',
+        refId: null,
+        errorMessage: 'لغو توسط کاربر',
+        verifiedAt: null,
+        settledAt: null,
+      },
+      form: {
+        ...baseForm,
+        paymentEnabled: true,
+        abandonedCartEnabled: true,
+        abandonedWebhookUrl: 'https://crm.example.com/abandoned',
+        abandonedWebhookMethod: 'POST',
+        abandonedWebhookHeaders: { 'Content-Type': 'application/json' },
+        abandonedWebhookBodyTemplate:
+          '{"event":"$webhook_event$","mobile":"$mobile$","paid":"$payment_paid$","status":"$payment_status$","error":"$payment_error$"}',
+        formProducts: [],
+      },
+    });
+    axiosMock.mockResolvedValueOnce({
+      status: 200,
+      data: { ok: true },
+      headers: { 'content-type': 'application/json' },
+    });
+
+    await service.flushAbandonedWebhooks();
+    await flushMicrotasks();
+
+    expect(recordedInvocations).toHaveLength(1);
+    expect(recordedInvocations[0]).toMatchObject({
+      submissionId: 'sub-ab-1',
+      kind: 'ABANDONED_CART',
+      success: true,
+      requestUrl: 'https://crm.example.com/abandoned',
+      requestBody:
+        '{"event":"abandoned_cart","mobile":"09123456789","paid":"no","status":"FAILED","error":"لغو توسط کاربر"}',
+    });
+    expect(prismaMock.formSubmission.update).toHaveBeenCalledWith({
+      where: { id: 'sub-ab-1' },
+      data: {
+        abandonedWebhookStatus: 'SENT',
+        abandonedWebhookAttempts: 1,
+        abandonedWebhookLastError: null,
+      },
+    });
+
+    // Paid re-check: skip dispatch if same phone paid for same product before dispatch
+    recordedInvocations.length = 0;
+    axiosMock.mockReset();
+    prismaMock.outboxEvent.findMany.mockResolvedValueOnce([
+      {
+        id: 'evt-ab-paid',
+        payload: {
+          submissionId: 'sub-ab-2',
+          formId: 'form-1',
+          productId: 'prod-1',
+          phone: '09123456789',
+          cutoffKey: '2026-12-30',
+          windowStart: '2026-12-29T00:00:00.000Z',
+          windowEnd: '2026-12-30T00:00:00.000Z',
+        },
+        attempts: 0,
+      },
+    ]);
+    prismaMock.formSubmission.findUnique.mockResolvedValueOnce({
+      id: 'sub-ab-2',
+      createdAt: new Date('2026-12-29T14:00:00.000Z'),
+      payload: { mobile: '09123456789', productId: 'prod-1' },
+      payment: null,
+      form: {
+        ...baseForm,
+        paymentEnabled: true,
+        abandonedCartEnabled: true,
+        abandonedWebhookUrl: 'https://crm.example.com/abandoned',
+        abandonedWebhookMethod: 'POST',
+        abandonedWebhookHeaders: {},
+        abandonedWebhookBodyTemplate: null,
+        formProducts: [],
+      },
+    });
+    prismaMock.payment.findMany.mockResolvedValueOnce([
+      {
+        form: { otpField: 'mobile', body: [{ name: 'mobile', type: 'tel' }] },
+        submission: { payload: { mobile: '+989123456789' } },
+      },
+    ]);
+
+    await service.flushAbandonedWebhooks();
+    await flushMicrotasks();
+
+    expect(axiosMock).not.toHaveBeenCalled();
+    expect(prismaMock.formSubmission.updateMany).toHaveBeenCalledWith({
+      where: { id: 'sub-ab-2', abandonedWebhookStatus: 'PENDING' },
+      data: { abandonedWebhookStatus: null },
+    });
+    expect(prismaMock.outboxEvent.update).toHaveBeenCalledWith({
+      where: { id: 'evt-ab-paid' },
+      data: { status: 'SENT', attempts: { increment: 1 }, lastError: null },
+    });
+  });
+
+  it('checks kind STANDARD when deduplicating payment webhooks and supports retrying ABANDONED_CART', async () => {
+    prismaMock.outboxEvent.findMany.mockResolvedValueOnce([
+      { id: 'evt-std', payload: { submissionId: 'sub-1' }, attempts: 0 },
+    ]);
+    prismaMock.formSubmission.findUnique.mockResolvedValueOnce({
+      ...baseSubmission,
+      form: { ...baseForm, webhookUrl: 'https://crm.example.com/orders' },
+    });
+    prismaMock.webhookInvocation.findFirst.mockResolvedValueOnce(null);
+    axiosMock.mockResolvedValueOnce({
+      status: 200,
+      data: { ok: true },
+      headers: { 'content-type': 'application/json' },
+    });
+
+    await service.flushPaymentWebhooks();
+    for (let i = 0; i < 15; i++) await Promise.resolve();
+
+    expect(prismaMock.webhookInvocation.findFirst).toHaveBeenCalledWith({
+      where: {
+        submissionId: 'sub-1',
+        kind: 'STANDARD',
+        success: true,
+      },
+      select: { id: true },
+    });
+
+    // Retry failed ABANDONED_CART webhook
+    recordedInvocations.length = 0;
+    prismaMock.formSubmission.findUnique.mockResolvedValueOnce({
+      id: 'sub-ab-retry',
+      createdAt: new Date('2026-12-29T14:00:00.000Z'),
+      payload: { mobile: '09123456789', productId: 'prod-1' },
+      webhookStatus: 'SENT',
+      webhookAttempts: 0,
+      abandonedWebhookStatus: 'FAILED',
+      abandonedWebhookAttempts: 3,
+      payment: {
+        ...baseSubmission.payment,
+        status: 'FAILED',
+        refId: null,
+        errorMessage: 'timeout',
+        verifiedAt: null,
+        settledAt: null,
+      },
+      form: {
+        ...baseForm,
+        paymentEnabled: true,
+        abandonedCartEnabled: true,
+        abandonedWebhookUrl: 'https://crm.example.com/abandoned',
+        abandonedWebhookMethod: 'POST',
+        abandonedWebhookHeaders: { 'Content-Type': 'application/json' },
+        abandonedWebhookBodyTemplate: null,
+        formProducts: [],
+      },
+    });
+    axiosMock.mockResolvedValueOnce({
+      status: 200,
+      data: { recovered: true },
+      headers: { 'content-type': 'application/json' },
+    });
+
+    const retryRes = await service.retryFailedWebhook(
+      'sub-ab-retry',
+      'ABANDONED_CART',
+    );
+    expect(retryRes).toEqual({ success: true });
+    expect(recordedInvocations).toHaveLength(1);
+    expect(recordedInvocations[0].kind).toBe('ABANDONED_CART');
+    const body = JSON.parse(String(recordedInvocations[0].requestBody)) as {
+      event: string;
+      payment: { paid: boolean; status: string };
+    };
+    expect(body.event).toBe('abandoned_cart');
+    expect(body.payment.paid).toBe(false);
+    expect(body.payment.status).toBe('FAILED');
+    expect(prismaMock.formSubmission.update).toHaveBeenCalledWith({
+      where: { id: 'sub-ab-retry' },
+      data: {
+        abandonedWebhookStatus: 'SENT',
+        abandonedWebhookLastError: null,
+      },
     });
   });
 });

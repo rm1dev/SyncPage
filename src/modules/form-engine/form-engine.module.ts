@@ -8,6 +8,7 @@ import { FormEngineService } from './form-engine.service';
 import { WebhookService } from './webhook.service';
 import { KavenegarService } from './kavenegar.service';
 import { IntegrationProfileService } from './integration-profile.service';
+import { AbandonedCartService } from './abandoned-cart.service';
 
 @Module({
   imports: [
@@ -19,12 +20,14 @@ import { IntegrationProfileService } from './integration-profile.service';
   providers: [
     FormEngineService,
     WebhookService,
+    AbandonedCartService,
     KavenegarService,
     IntegrationProfileService,
   ],
   exports: [
     FormEngineService,
     WebhookService,
+    AbandonedCartService,
     KavenegarService,
     IntegrationProfileService,
   ],

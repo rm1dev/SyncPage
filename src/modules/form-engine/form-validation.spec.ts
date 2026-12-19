@@ -44,7 +44,7 @@ describe('form-validation', () => {
     },
   ];
 
-  it('enforces single product per payment form and detects missing webhook fields', () => {
+  it('validates attached products (one or multiple) and detects missing webhook fields', () => {
     expect(() =>
       validateFormDefinition({
         body: crmFields,
@@ -58,8 +58,40 @@ describe('form-validation', () => {
         body: crmFields,
         paymentEnabled: true,
         productIds: ['p1', 'p2'],
+        attachedProducts: [{ id: 'p1', sku: '490' }],
       }),
-    ).toThrow(BadRequestException);
+    ).toThrow(/یافت نشد/);
+
+    expect(() =>
+      validateFormDefinition({
+        body: crmFields,
+        paymentEnabled: true,
+        productIds: ['p1', 'p2'],
+        attachedProducts: [
+          { id: 'p1', sku: '490' },
+          { id: 'p2', sku: null },
+        ],
+        webhookUrl: 'https://crm.example.com/orders',
+        webhookMethod: 'POST',
+        webhookBodyTemplate: '{"sku":$product_sku$}',
+      }),
+    ).toThrow(/SKU/);
+
+    expect(() =>
+      validateFormDefinition({
+        body: crmFields,
+        paymentEnabled: true,
+        productIds: ['p1', 'p2'],
+        attachedProducts: [
+          { id: 'p1', sku: '490' },
+          { id: 'p2', sku: '491' },
+        ],
+        webhookUrl: 'https://crm.example.com/orders?inv=$invoice_id$',
+        webhookMethod: 'POST',
+        webhookBodyTemplate:
+          '{"products":[{"price_id":$product_sku$,"quantity":$quantity$}],"city_id":$city_id$,"postal_code":"$postal_code$"}',
+      }),
+    ).not.toThrow();
 
     expect(() =>
       validateFormDefinition({
@@ -179,5 +211,58 @@ describe('form-validation', () => {
     expect(() => parseOrderQuantity(-2)).toThrow(BadRequestException);
     expect(() => parseOrderQuantity('1.5')).toThrow(BadRequestException);
     expect(() => parseOrderQuantity('abc')).toThrow(BadRequestException);
+  });
+
+  it('validates abandoned cart webhook configuration requirements', () => {
+    expect(() =>
+      validateFormDefinition({
+        body: crmFields,
+        paymentEnabled: true,
+        productIds: ['p1'],
+        attachedProducts: [{ id: 'p1', sku: '490' }],
+        abandonedCartEnabled: true,
+        abandonedWebhookUrl: '',
+      }),
+    ).toThrow(/آدرس وب‌هوک/);
+
+    expect(() =>
+      validateFormDefinition({
+        body: crmFields.filter((f) => f.name !== 'mobile'),
+        otpField: 'mobile',
+        paymentEnabled: true,
+        productIds: ['p1'],
+        attachedProducts: [{ id: 'p1', sku: '490' }],
+        abandonedCartEnabled: true,
+        abandonedWebhookUrl: 'https://crm.example.com/abandoned',
+      }),
+    ).toThrow(/شماره موبایل/);
+
+    expect(() =>
+      validateFormDefinition({
+        body: crmFields.filter((f) => f.name !== 'postal_code'),
+        paymentEnabled: true,
+        productIds: ['p1'],
+        attachedProducts: [{ id: 'p1', sku: '490' }],
+        abandonedCartEnabled: true,
+        abandonedWebhookUrl: 'https://crm.example.com/abandoned',
+        abandonedWebhookMethod: 'POST',
+        abandonedWebhookBodyTemplate:
+          '{"mobile":"$mobile$","postal_code":"$postal_code$"}',
+      }),
+    ).toThrow(/postal_code/);
+
+    expect(() =>
+      validateFormDefinition({
+        body: crmFields,
+        paymentEnabled: true,
+        productIds: ['p1'],
+        attachedProducts: [{ id: 'p1', sku: '490' }],
+        abandonedCartEnabled: true,
+        abandonedWebhookUrl: 'https://crm.example.com/abandoned',
+        abandonedWebhookMethod: 'POST',
+        abandonedWebhookBodyTemplate:
+          '{"event":"$webhook_event$","mobile":"$mobile$","paid":"$payment_paid$","error":"$payment_error$","products":$order_products_json$}',
+      }),
+    ).not.toThrow();
   });
 });

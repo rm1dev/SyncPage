@@ -266,9 +266,16 @@ export class AdminController {
     @Query('flash') flash?: string,
     @Query('error') error?: string,
   ) {
-    const profiles = (await this.profiles.list()).map((p) =>
-      this.enrichProfileForUi(p),
-    );
+    const profiles = (await this.profiles.list()).map((p) => {
+      const enriched = this.enrichProfileForUi(p);
+      const abandonedFormCount = p._count.abandonedCartForms ?? 0;
+      const totalConnectedForms = p._count.forms + abandonedFormCount;
+      return {
+        ...enriched,
+        abandonedFormCount,
+        totalConnectedForms,
+      };
+    });
     return {
       layout: 'main',
       title: 'قالب‌های اتصال (وب‌هوک)',
@@ -454,6 +461,9 @@ export class AdminController {
       sendUtmToWebhook: true,
       sendUtmToSheet: true,
       paymentEnabled: false,
+      abandonedCartEnabled: false,
+      abandonedWebhookMethod: 'POST',
+      abandonedWebhookHeaderNames: [],
     };
     let bodyJson = JSON.stringify(
       [
@@ -670,6 +680,22 @@ export class AdminController {
         profileId: body.profileId || null,
         paymentEnabled:
           body.paymentEnabled === 'true' || body.paymentEnabled === 'on',
+        abandonedCartEnabled:
+          body.abandonedCartEnabled === 'true' ||
+          body.abandonedCartEnabled === 'on',
+        abandonedProfileId: body.abandonedProfileId || null,
+        abandonedWebhookMethod:
+          body.abandonedWebhookMethod === undefined
+            ? undefined
+            : webhookMethod(body.abandonedWebhookMethod),
+        abandonedWebhookHeaders: adminWebhookHeaders(
+          body.abandonedWebhookHeaderRows,
+        ),
+        abandonedWebhookUrl: body.abandonedWebhookUrl || null,
+        abandonedWebhookBodyTemplate:
+          body.abandonedWebhookBodyTemplate === undefined
+            ? undefined
+            : body.abandonedWebhookBodyTemplate || null,
         productIds,
       });
       return res.redirect(
@@ -737,6 +763,23 @@ export class AdminController {
         profileId: body.profileId || null,
         paymentEnabled:
           body.paymentEnabled === 'true' || body.paymentEnabled === 'on',
+        abandonedCartEnabled:
+          body.abandonedCartEnabled === 'true' ||
+          body.abandonedCartEnabled === 'on',
+        abandonedProfileId: body.abandonedProfileId || null,
+        abandonedWebhookMethod:
+          body.abandonedWebhookMethod === undefined
+            ? undefined
+            : webhookMethod(body.abandonedWebhookMethod),
+        abandonedWebhookHeaders: adminWebhookHeaders(
+          body.abandonedWebhookHeaderRows,
+          stored.abandonedWebhookHeaders,
+        ),
+        abandonedWebhookUrl: body.abandonedWebhookUrl || null,
+        abandonedWebhookBodyTemplate:
+          body.abandonedWebhookBodyTemplate === undefined
+            ? undefined
+            : body.abandonedWebhookBodyTemplate || null,
         productIds,
       });
       return res.redirect(
@@ -1861,11 +1904,16 @@ export class AdminController {
     statusValue?: string,
     formId?: string,
     q?: string,
+    kindValue?: string,
   ): WebhookInvocationFilter {
     return {
       status:
         statusValue === 'success' || statusValue === 'failed'
           ? statusValue
+          : undefined,
+      kind:
+        kindValue === 'STANDARD' || kindValue === 'ABANDONED_CART'
+          ? kindValue
           : undefined,
       formId: formId?.trim() || undefined,
       q: q?.trim() || undefined,
@@ -1879,7 +1927,11 @@ export class AdminController {
   ): FailedWebhookFilter {
     return {
       type:
-        typeValue === 'payment' || typeValue === 'lead' ? typeValue : undefined,
+        typeValue === 'payment' ||
+        typeValue === 'abandoned' ||
+        typeValue === 'lead'
+          ? typeValue
+          : undefined,
       formId: formId?.trim() || undefined,
       q: q?.trim() || undefined,
     };
@@ -1904,6 +1956,7 @@ export class AdminController {
     @Query('page') pageValue?: string,
     @Query('pageSize') pageSizeValue?: string,
     @Query('status') statusValue?: string,
+    @Query('kind') kindValue?: string,
     @Query('formId') formId?: string,
     @Query('q') q?: string,
   ) {
@@ -1912,7 +1965,7 @@ export class AdminController {
       100,
       Math.max(10, Number.parseInt(pageSizeValue || '20', 10) || 20),
     );
-    const filter = this.parseWebhookFilter(statusValue, formId, q);
+    const filter = this.parseWebhookFilter(statusValue, formId, q, kindValue);
     const result = await this.forms.listWebhookInvocations(
       page,
       pageSize,
@@ -1923,6 +1976,7 @@ export class AdminController {
       ...result,
       items: result.items.map((item) => ({
         id: item.id,
+        kind: item.kind,
         attempt: item.attempt,
         requestUrl: item.requestUrl,
         requestBody: item.requestBody,
@@ -1937,7 +1991,10 @@ export class AdminController {
         formTitle: item.submission.form.title,
         formKey: item.submission.form.key,
         formSlug: item.submission.form.slug,
-        requestMethod: item.submission.form.webhookMethod || 'POST',
+        requestMethod:
+          item.kind === 'ABANDONED_CART'
+            ? item.submission.form.abandonedWebhookMethod || 'POST'
+            : item.submission.form.webhookMethod || 'POST',
         submissionId: item.submissionId,
         nodeTitle: item.submission.edgeNode?.title || 'سرور Master (لوکال)',
         payment: item.submission.payment
@@ -1957,10 +2014,11 @@ export class AdminController {
   async exportWebhookInvocationsExcel(
     @Res() res: Response,
     @Query('status') statusValue?: string,
+    @Query('kind') kindValue?: string,
     @Query('formId') formId?: string,
     @Query('q') q?: string,
   ) {
-    const filter = this.parseWebhookFilter(statusValue, formId, q);
+    const filter = this.parseWebhookFilter(statusValue, formId, q, kindValue);
     const result = await this.forms.listWebhookInvocations(
       undefined,
       undefined,
@@ -1969,6 +2027,7 @@ export class AdminController {
 
     const columns = [
       { header: 'شناسه فراخوانی', key: 'id', width: 36 },
+      { header: 'نوع وب‌هوک', key: 'kind', width: 18 },
       { header: 'عنوان فرم', key: 'formTitle', width: 22 },
       { header: 'کلید فرم', key: 'formKey', width: 18 },
       { header: 'شناسه لید (Submission)', key: 'submissionId', width: 36 },
@@ -1988,6 +2047,7 @@ export class AdminController {
 
     const rows = result.items.map((item) => ({
       id: item.id,
+      kind: item.kind === 'ABANDONED_CART' ? 'سبد خرید رهاشده' : 'اصلی',
       formTitle: item.submission.form.title,
       formKey: item.submission.form.key,
       submissionId: item.submissionId,
@@ -2067,17 +2127,37 @@ export class AdminController {
       pagination: result.pagination,
       stats: result.stats,
       items: result.items.map((s) => {
-        const latest = s.webhookInvocations[0] ?? null;
+        const isAbandoned =
+          filter.type === 'abandoned' ||
+          (filter.type !== 'payment' &&
+            filter.type !== 'lead' &&
+            s.webhookStatus !== 'FAILED' &&
+            s.abandonedWebhookStatus === 'FAILED');
+        const webhookKind: 'STANDARD' | 'ABANDONED_CART' = isAbandoned
+          ? 'ABANDONED_CART'
+          : 'STANDARD';
+        const latest =
+          s.webhookInvocations.find((inv) => inv.kind === webhookKind) ??
+          s.webhookInvocations[0] ??
+          null;
         return {
           id: s.id,
+          webhookKind,
           formId: s.form.id,
           formTitle: s.form.title,
           formKey: s.form.key,
           formSlug: s.form.slug,
-          requestMethod: s.form.webhookMethod || 'POST',
+          requestMethod: isAbandoned
+            ? s.form.abandonedWebhookMethod || 'POST'
+            : s.form.webhookMethod || 'POST',
           nodeTitle: s.edgeNode?.title || 'سرور Master (لوکال)',
-          attempts: s.webhookAttempts,
-          lastError: s.webhookLastError || latest?.error || null,
+          attempts: isAbandoned
+            ? s.abandonedWebhookAttempts
+            : s.webhookAttempts,
+          lastError:
+            (isAbandoned ? s.abandonedWebhookLastError : s.webhookLastError) ||
+            latest?.error ||
+            null,
           payload: s.payload,
           createdAt: s.createdAt.toISOString(),
           updatedAt: s.updatedAt.toISOString(),
@@ -2095,6 +2175,7 @@ export class AdminController {
           latestInvocation: latest
             ? {
                 id: latest.id,
+                kind: latest.kind,
                 attempt: latest.attempt,
                 requestUrl: latest.requestUrl,
                 requestBody: latest.requestBody,
@@ -2156,7 +2237,19 @@ export class AdminController {
     ];
 
     const rows = raw.map((s) => {
-      const latest = s.webhookInvocations[0] ?? null;
+      const isAbandoned =
+        filter.type === 'abandoned' ||
+        (filter.type !== 'payment' &&
+          filter.type !== 'lead' &&
+          s.webhookStatus !== 'FAILED' &&
+          s.abandonedWebhookStatus === 'FAILED');
+      const webhookKind: 'STANDARD' | 'ABANDONED_CART' = isAbandoned
+        ? 'ABANDONED_CART'
+        : 'STANDARD';
+      const latest =
+        s.webhookInvocations.find((inv) => inv.kind === webhookKind) ??
+        s.webhookInvocations[0] ??
+        null;
       const payloadObj = (s.payload || {}) as Record<string, unknown>;
       const rowData: Record<string, unknown> = {
         id: s.id,
@@ -2164,9 +2257,12 @@ export class AdminController {
         formKey: s.form?.key || '—',
         nodeTitle: s.edgeNode ? s.edgeNode.title : 'سرور Master (لوکال)',
         invoiceNumber: s.payment?.invoiceNumber ?? '—',
-        attempts: s.webhookAttempts,
+        attempts: isAbandoned ? s.abandonedWebhookAttempts : s.webhookAttempts,
         responseStatus: latest?.responseStatus ?? '—',
-        lastError: s.webhookLastError || latest?.error || '—',
+        lastError:
+          (isAbandoned ? s.abandonedWebhookLastError : s.webhookLastError) ||
+          latest?.error ||
+          '—',
         requestBody: latest?.requestBody || '—',
         responseBody: latest?.responseBody || '—',
         jalaliDate: formatJalaliDateTime(s.createdAt),
@@ -2210,6 +2306,8 @@ export class AdminController {
   @UseGuards(AdminTokenGuard)
   async retryWebhook(
     @Param('id') id: string,
+    @Query('kind') queryKind: string | undefined,
+    @Body('kind') bodyKind: string | undefined,
     @Req() req: Request,
     @Res() res: Response,
   ) {
@@ -2218,8 +2316,14 @@ export class AdminController {
         req.headers.accept.includes('application/json')) ||
       req.headers['x-requested-with'] === 'XMLHttpRequest';
 
+    const rawKind = queryKind || bodyKind;
+    const resolvedKind =
+      rawKind === 'STANDARD' || rawKind === 'ABANDONED_CART'
+        ? rawKind
+        : undefined;
+
     try {
-      await this.webhook.retryFailedWebhook(id);
+      await this.webhook.retryFailedWebhook(id, resolvedKind);
       if (wantsJson) {
         return res.json({
           success: true,

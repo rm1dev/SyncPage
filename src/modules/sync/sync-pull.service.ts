@@ -44,6 +44,7 @@ type FormManifestItem = {
   sendUtmToWebhook?: boolean | null;
   sendUtmToSheet?: boolean | null;
   paymentEnabled?: boolean | null;
+  abandonedCartEnabled?: boolean | null;
   productIds?: string[] | null;
 };
 
@@ -426,6 +427,9 @@ export class SyncPullService implements OnModuleInit, OnModuleDestroy {
             sendUtmToWebhook: f.sendUtmToWebhook ?? true,
             sendUtmToSheet: f.sendUtmToSheet ?? true,
             paymentEnabled: f.paymentEnabled || false,
+            ...(f.abandonedCartEnabled !== undefined
+              ? { abandonedCartEnabled: Boolean(f.abandonedCartEnabled) }
+              : {}),
           },
           update: {
             title: f.title,
@@ -452,6 +456,9 @@ export class SyncPullService implements OnModuleInit, OnModuleDestroy {
             sendUtmToWebhook: f.sendUtmToWebhook ?? true,
             sendUtmToSheet: f.sendUtmToSheet ?? true,
             paymentEnabled: f.paymentEnabled || false,
+            ...(f.abandonedCartEnabled !== undefined
+              ? { abandonedCartEnabled: Boolean(f.abandonedCartEnabled) }
+              : {}),
           },
         });
 

@@ -75,4 +75,10 @@ export default () => ({
   syncPullFastMs: parseInt(process.env.SYNC_PULL_FAST_MS || '10000', 10),
   syncPullFullMs: parseInt(process.env.SYNC_PULL_FULL_MS || '300000', 10),
   syncPullConcurrent: parseInt(process.env.SYNC_PULL_CONCURRENT || '2', 10),
+  abandonedCartTimezone: process.env.ABANDONED_CART_TIMEZONE || 'Asia/Tehran',
+  abandonedCartCutoffTime: process.env.ABANDONED_CART_CUTOFF_TIME || '03:30',
+  abandonedCartGraceMs: parseInt(
+    process.env.ABANDONED_CART_GRACE_MS || '30000',
+    10,
+  ),
 });

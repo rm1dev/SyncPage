@@ -5,9 +5,11 @@ import {
   OnModuleInit,
 } from '@nestjs/common';
 import axios, { AxiosError } from 'axios';
-import { Prisma } from '@prisma/client';
+import { Prisma, WebhookKind } from '@prisma/client';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { isMaster } from '../../config/role';
+import { parseOrderQuantity } from './form-validation';
+import { extractPhoneFromPayload } from './phone.util';
 import {
   isJsonContentType,
   webhookHeaders,
@@ -25,8 +27,21 @@ import {
 } from './webhook-template';
 
 const PAYMENT_WEBHOOK_EVENT = 'form.payment.webhook';
+const ABANDONED_WEBHOOK_EVENT = 'form.abandoned.webhook';
 const MAX_CONCURRENT_PAYMENT_WEBHOOKS = 5;
 const MAX_PAYMENT_OUTBOX_ATTEMPTS = 3;
+const MAX_CONCURRENT_ABANDONED_WEBHOOKS = 5;
+const MAX_ABANDONED_OUTBOX_ATTEMPTS = 3;
+
+export interface AbandonedWebhookOutboxPayload {
+  submissionId: string;
+  formId: string;
+  productId: string;
+  phone: string;
+  cutoffKey: string;
+  windowStart: string;
+  windowEnd: string;
+}
 
 const NON_SECRET_HEADERS = new Set([
   'accept',
@@ -52,8 +67,11 @@ type WebhookPayment = WebhookPaymentContext;
 export class WebhookService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(WebhookService.name);
   private paymentTimer?: NodeJS.Timeout;
+  private abandonedTimer?: NodeJS.Timeout;
   private pollingPayments = false;
+  private pollingAbandoned = false;
   private readonly activePaymentEvents = new Set<string>();
+  private readonly activeAbandonedEvents = new Set<string>();
 
   constructor(private readonly prisma: PrismaService) {}
 
@@ -63,17 +81,78 @@ export class WebhookService implements OnModuleInit, OnModuleDestroy {
         () => void this.flushPaymentWebhooks(),
         5000,
       );
+      this.abandonedTimer = setInterval(
+        () => void this.flushAbandonedWebhooks(),
+        5000,
+      );
     }
   }
 
   onModuleDestroy() {
     clearInterval(this.paymentTimer);
+    clearInterval(this.abandonedTimer);
   }
 
   triggerPaymentWebhookFlush() {
     if (isMaster()) {
       void this.flushPaymentWebhooks();
     }
+  }
+
+  triggerAbandonedWebhookFlush() {
+    if (isMaster()) {
+      void this.flushAbandonedWebhooks();
+    }
+  }
+
+  async enqueueAbandonedWebhook(
+    tx: Prisma.TransactionClient,
+    params: AbandonedWebhookOutboxPayload,
+  ) {
+    await tx.outboxEvent.createMany({
+      data: {
+        eventType: ABANDONED_WEBHOOK_EVENT,
+        idempotencyKey: `abandoned:${params.cutoffKey}:product:${params.productId}:phone:${params.phone}`,
+        payload: params as unknown as Prisma.InputJsonValue,
+      },
+      skipDuplicates: true,
+    });
+  }
+
+  async hasCompletedPaymentForPhoneAndProduct(
+    productId: string,
+    canonicalPhone: string,
+    since: Date,
+    db: Pick<Prisma.TransactionClient, 'payment'> = this.prisma,
+  ): Promise<boolean> {
+    const completed = await db.payment.findMany({
+      where: {
+        status: 'COMPLETED',
+        productId,
+        OR: [
+          { createdAt: { gte: since } },
+          { verifiedAt: { gte: since } },
+          { settledAt: { gte: since } },
+        ],
+      },
+      select: {
+        form: { select: { otpField: true, body: true } },
+        submission: { select: { payload: true } },
+      },
+    });
+    for (const row of completed) {
+      const payload =
+        row.submission.payload &&
+        typeof row.submission.payload === 'object' &&
+        !Array.isArray(row.submission.payload)
+          ? (row.submission.payload as Record<string, unknown>)
+          : {};
+      const extracted = extractPhoneFromPayload(row.form, payload);
+      if (extracted?.canonical === canonicalPhone) {
+        return true;
+      }
+    }
+    return false;
   }
 
   async enqueuePaymentWebhook(
@@ -163,7 +242,11 @@ export class WebhookService implements OnModuleInit, OnModuleDestroy {
       if (submission?.payment?.status === 'COMPLETED') {
         const alreadySent = submission.form.webhookUrl
           ? await this.prisma.webhookInvocation.findFirst({
-              where: { submissionId, success: true },
+              where: {
+                submissionId,
+                kind: WebhookKind.STANDARD,
+                success: true,
+              },
               select: { id: true },
             })
           : null;
@@ -214,6 +297,381 @@ export class WebhookService implements OnModuleInit, OnModuleDestroy {
     } finally {
       this.activePaymentEvents.delete(event.id);
     }
+  }
+
+  async flushAbandonedWebhooks() {
+    if (this.pollingAbandoned) return;
+    const availableSlots =
+      MAX_CONCURRENT_ABANDONED_WEBHOOKS - this.activeAbandonedEvents.size;
+    if (availableSlots <= 0) return;
+
+    this.pollingAbandoned = true;
+    try {
+      const events = await this.prisma.outboxEvent.findMany({
+        where: {
+          eventType: ABANDONED_WEBHOOK_EVENT,
+          status: 'PENDING',
+          ...(this.activeAbandonedEvents.size > 0
+            ? { id: { notIn: [...this.activeAbandonedEvents] } }
+            : {}),
+        },
+        orderBy: { createdAt: 'asc' },
+        take: availableSlots,
+      });
+
+      for (const event of events) {
+        if (this.activeAbandonedEvents.has(event.id)) continue;
+        this.activeAbandonedEvents.add(event.id);
+        void this.processAbandonedWebhookEvent(event);
+      }
+    } catch (error) {
+      this.logger.error('Failed to load abandoned cart webhook queue', error);
+    } finally {
+      this.pollingAbandoned = false;
+    }
+  }
+
+  private async processAbandonedWebhookEvent(event: {
+    id: string;
+    payload: Prisma.JsonValue;
+    attempts: number;
+  }) {
+    try {
+      const payloadObj =
+        event.payload &&
+        typeof event.payload === 'object' &&
+        !Array.isArray(event.payload)
+          ? (event.payload as Partial<AbandonedWebhookOutboxPayload>)
+          : null;
+      const submissionId =
+        typeof payloadObj?.submissionId === 'string' &&
+        payloadObj.submissionId.trim()
+          ? payloadObj.submissionId.trim()
+          : null;
+      const productId =
+        typeof payloadObj?.productId === 'string' && payloadObj.productId.trim()
+          ? payloadObj.productId.trim()
+          : null;
+      const phone =
+        typeof payloadObj?.phone === 'string' && payloadObj.phone.trim()
+          ? payloadObj.phone.trim()
+          : null;
+      const windowStart =
+        typeof payloadObj?.windowStart === 'string'
+          ? new Date(payloadObj.windowStart)
+          : null;
+
+      if (
+        !submissionId ||
+        !productId ||
+        !phone ||
+        !windowStart ||
+        isNaN(windowStart.getTime())
+      ) {
+        await this.prisma.outboxEvent.update({
+          where: { id: event.id },
+          data: {
+            status: 'FAILED',
+            attempts: { increment: 1 },
+            lastError: 'Invalid abandoned cart webhook outbox payload',
+          },
+        });
+        return;
+      }
+
+      const submission = await this.prisma.formSubmission.findUnique({
+        where: { id: submissionId },
+        include: {
+          form: {
+            include: {
+              formProducts: { include: { product: true } },
+            },
+          },
+          payment: { include: { product: true } },
+        },
+      });
+
+      if (
+        !submission ||
+        !submission.form.paymentEnabled ||
+        !submission.form.abandonedCartEnabled ||
+        !submission.form.abandonedWebhookUrl?.trim()
+      ) {
+        await this.prisma.outboxEvent.update({
+          where: { id: event.id },
+          data: { status: 'SENT', attempts: { increment: 1 }, lastError: null },
+        });
+        return;
+      }
+
+      const isPaid =
+        submission.payment?.status === 'COMPLETED' ||
+        (await this.hasCompletedPaymentForPhoneAndProduct(
+          productId,
+          phone,
+          windowStart,
+        ));
+      if (isPaid) {
+        await this.prisma.formSubmission
+          .updateMany({
+            where: { id: submissionId, abandonedWebhookStatus: 'PENDING' },
+            data: { abandonedWebhookStatus: null },
+          })
+          .catch(() => undefined);
+        await this.prisma.outboxEvent.update({
+          where: { id: event.id },
+          data: { status: 'SENT', attempts: { increment: 1 }, lastError: null },
+        });
+        return;
+      }
+
+      const alreadySent = await this.prisma.webhookInvocation.findFirst({
+        where: {
+          submissionId,
+          kind: WebhookKind.ABANDONED_CART,
+          success: true,
+        },
+        select: { id: true },
+      });
+
+      if (!alreadySent) {
+        const effectivePayment = await this.buildEffectiveAbandonedPayment(
+          submission,
+          productId,
+        );
+        await this.dispatchAbandonedCart(submission.form, {
+          id: submission.id,
+          payload:
+            submission.payload &&
+            typeof submission.payload === 'object' &&
+            !Array.isArray(submission.payload)
+              ? submission.payload
+              : {},
+          createdAt: submission.createdAt,
+          payment: effectivePayment,
+        });
+      }
+
+      await this.prisma.outboxEvent.update({
+        where: { id: event.id },
+        data: { status: 'SENT', attempts: { increment: 1 }, lastError: null },
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.logger.error(
+        `Failed to process abandoned cart webhook outbox event ${event.id}: ${message}`,
+        error instanceof Error ? error.stack : undefined,
+      );
+      const nextAttempts = event.attempts + 1;
+      await this.prisma.outboxEvent
+        .update({
+          where: { id: event.id },
+          data: {
+            attempts: { increment: 1 },
+            lastError: message.slice(0, 1000),
+            ...(nextAttempts >= MAX_ABANDONED_OUTBOX_ATTEMPTS
+              ? { status: 'FAILED' }
+              : {}),
+          },
+        })
+        .catch((updateErr: unknown) => {
+          const updateMsg =
+            updateErr instanceof Error ? updateErr.message : String(updateErr);
+          this.logger.error(
+            `Failed to update abandoned cart webhook outbox event ${event.id}: ${updateMsg}`,
+          );
+        });
+    } finally {
+      this.activeAbandonedEvents.delete(event.id);
+    }
+  }
+
+  private async buildEffectiveAbandonedPayment(
+    submission: {
+      payload: Prisma.JsonValue;
+      payment?: WebhookPayment | null;
+      form: {
+        formProducts?: Array<{
+          productId: string;
+          product: {
+            id: string;
+            title: string;
+            sku: string | null;
+            price: number;
+            specialPrice: number | null;
+          };
+        }>;
+      };
+    },
+    fallbackProductId?: string,
+  ): Promise<WebhookPayment | null> {
+    if (submission.payment) {
+      return submission.payment;
+    }
+
+    const payloadObj =
+      submission.payload &&
+      typeof submission.payload === 'object' &&
+      !Array.isArray(submission.payload)
+        ? (submission.payload as Record<string, unknown>)
+        : {};
+    const rawProductId =
+      typeof payloadObj.productId === 'string' && payloadObj.productId.trim()
+        ? payloadObj.productId.trim()
+        : fallbackProductId;
+    const matchedFormProduct = rawProductId
+      ? submission.form.formProducts?.find(
+          (fp) => fp.productId === rawProductId,
+        )
+      : submission.form.formProducts?.length === 1
+        ? submission.form.formProducts[0]
+        : undefined;
+
+    let product = matchedFormProduct?.product ?? null;
+    if (!product && rawProductId) {
+      product = await this.prisma.product
+        .findUnique({
+          where: { id: rawProductId },
+          select: {
+            id: true,
+            title: true,
+            sku: true,
+            price: true,
+            specialPrice: true,
+          },
+        })
+        .catch(() => null);
+    }
+    if (!product) {
+      return null;
+    }
+
+    let quantity = 1;
+    try {
+      quantity = parseOrderQuantity(payloadObj.quantity);
+    } catch {
+      quantity = 1;
+    }
+    const unitFinalPrice = product.specialPrice ?? product.price;
+    return {
+      id: '',
+      invoiceNumber: null,
+      productId: product.id,
+      quantity,
+      unitPrice: product.price,
+      unitSpecialPrice: product.specialPrice ?? null,
+      amount: unitFinalPrice * quantity,
+      status: 'ABANDONED',
+      refId: null,
+      cardNumber: null,
+      errorMessage: null,
+      verifiedAt: null,
+      settledAt: null,
+      product,
+    };
+  }
+
+  async dispatchAbandonedCart(
+    form: {
+      title: string;
+      key: string;
+      slug?: string;
+      abandonedWebhookUrl?: string | null;
+      abandonedWebhookMethod?: string;
+      abandonedWebhookHeaders?: unknown;
+      abandonedWebhookBodyTemplate?: string | null;
+      sendUtmToWebhook?: boolean;
+    },
+    submission: {
+      id: string;
+      payload: Record<string, unknown>;
+      createdAt: Date;
+      payment?: WebhookPayment | null;
+    },
+    db: Pick<
+      Prisma.TransactionClient,
+      'formSubmission' | 'webhookInvocation'
+    > = this.prisma,
+  ) {
+    if (!form.abandonedWebhookUrl?.trim()) return;
+
+    const maxRetries = 3;
+    let attempts = 0;
+    let success = false;
+    let lastError: string | null = null;
+    const ctx = buildWebhookContext(form, submission, {
+      webhookKind: 'ABANDONED_CART',
+    });
+    const data = this.webhookData(form, submission, WebhookKind.ABANDONED_CART);
+
+    while (attempts < maxRetries && !success) {
+      attempts++;
+      try {
+        const result = await this.sendWebhook(
+          form.abandonedWebhookUrl,
+          data,
+          ctx,
+          form.abandonedWebhookMethod,
+          form.abandonedWebhookHeaders,
+          form.abandonedWebhookBodyTemplate,
+        );
+        await this.recordInvocation(
+          submission.id,
+          attempts,
+          result,
+          db,
+          WebhookKind.ABANDONED_CART,
+        );
+        success = true;
+        this.logger.log(
+          `Abandoned cart webhook sent successfully for submission ${submission.id} on attempt ${attempts}`,
+        );
+      } catch (err: unknown) {
+        const result = this.failedWebhookResult(
+          form.abandonedWebhookUrl,
+          data,
+          ctx,
+          err,
+          form.abandonedWebhookMethod,
+          form.abandonedWebhookHeaders,
+          form.abandonedWebhookBodyTemplate,
+        );
+        await this.recordInvocation(
+          submission.id,
+          attempts,
+          result,
+          db,
+          WebhookKind.ABANDONED_CART,
+        );
+        lastError = result.error;
+        this.logger.error(
+          `Abandoned cart webhook error for form ${form.key}, attempt ${attempts}: ${lastError}`,
+        );
+
+        if (attempts < maxRetries) {
+          const delayMs = attempts * 60 * 1000;
+          this.logger.log(
+            `Waiting ${delayMs}ms before next abandoned cart webhook retry...`,
+          );
+          await new Promise((res) => setTimeout(res, delayMs));
+        }
+      }
+    }
+
+    await db.formSubmission
+      .update({
+        where: { id: submission.id },
+        data: {
+          abandonedWebhookStatus: success ? 'SENT' : 'FAILED',
+          abandonedWebhookAttempts: attempts,
+          abandonedWebhookLastError: lastError,
+        },
+      })
+      .catch(() =>
+        this.logger.error(
+          'Failed to update submission abandoned webhook status',
+        ),
+      );
   }
 
   async dispatch(
@@ -332,13 +790,126 @@ export class WebhookService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  async retryFailedWebhook(submissionId: string) {
+  async retryFailedWebhook(
+    submissionId: string,
+    kind?: 'STANDARD' | 'ABANDONED_CART',
+  ) {
     const submission = await this.prisma.formSubmission.findUnique({
       where: { id: submissionId },
-      include: { form: true, payment: { include: { product: true } } },
+      include: {
+        form: {
+          include: {
+            formProducts: { include: { product: true } },
+          },
+        },
+        payment: { include: { product: true } },
+      },
     });
 
-    if (!submission || !submission.form.webhookUrl) {
+    if (!submission) {
+      throw new Error('Submission or webhook config not found');
+    }
+
+    const targetKind: WebhookKind =
+      kind === 'ABANDONED_CART' ||
+      (!kind &&
+        submission.webhookStatus !== 'FAILED' &&
+        submission.abandonedWebhookStatus === 'FAILED')
+        ? WebhookKind.ABANDONED_CART
+        : WebhookKind.STANDARD;
+
+    if (targetKind === WebhookKind.ABANDONED_CART) {
+      if (!submission.form.abandonedWebhookUrl?.trim()) {
+        throw new Error('Abandoned cart webhook config not found');
+      }
+      if (submission.payment?.status === 'COMPLETED') {
+        throw new Error('پرداخت این سفارش قبلاً با موفقیت تکمیل شده است');
+      }
+
+      await this.prisma.formSubmission.update({
+        where: { id: submissionId },
+        data: {
+          abandonedWebhookStatus: 'PENDING',
+          abandonedWebhookAttempts: { increment: 1 },
+        },
+      });
+
+      const effectivePayment =
+        await this.buildEffectiveAbandonedPayment(submission);
+      const normalizedSubmission = {
+        id: submission.id,
+        payload:
+          submission.payload &&
+          typeof submission.payload === 'object' &&
+          !Array.isArray(submission.payload)
+            ? (submission.payload as Record<string, unknown>)
+            : {},
+        createdAt: submission.createdAt,
+        payment: effectivePayment,
+      };
+      const ctx = buildWebhookContext(submission.form, normalizedSubmission, {
+        webhookKind: 'ABANDONED_CART',
+      });
+      const data = this.webhookData(
+        submission.form,
+        normalizedSubmission,
+        WebhookKind.ABANDONED_CART,
+      );
+      const attempt = (submission.abandonedWebhookAttempts ?? 0) + 1;
+
+      try {
+        const result = await this.sendWebhook(
+          submission.form.abandonedWebhookUrl,
+          data,
+          ctx,
+          submission.form.abandonedWebhookMethod,
+          submission.form.abandonedWebhookHeaders,
+          submission.form.abandonedWebhookBodyTemplate,
+        );
+        await this.recordInvocation(
+          submissionId,
+          attempt,
+          result,
+          this.prisma,
+          WebhookKind.ABANDONED_CART,
+        );
+        await this.prisma.formSubmission.update({
+          where: { id: submissionId },
+          data: {
+            abandonedWebhookStatus: 'SENT',
+            abandonedWebhookLastError: null,
+          },
+        });
+        return { success: true };
+      } catch (err: unknown) {
+        const result = this.failedWebhookResult(
+          submission.form.abandonedWebhookUrl,
+          data,
+          ctx,
+          err,
+          submission.form.abandonedWebhookMethod,
+          submission.form.abandonedWebhookHeaders,
+          submission.form.abandonedWebhookBodyTemplate,
+        );
+        await this.recordInvocation(
+          submissionId,
+          attempt,
+          result,
+          this.prisma,
+          WebhookKind.ABANDONED_CART,
+        );
+        await this.prisma.formSubmission.update({
+          where: { id: submissionId },
+          data: {
+            abandonedWebhookStatus: 'FAILED',
+            abandonedWebhookLastError: result.error,
+          },
+        });
+        throw new Error(result.error || 'Webhook request failed');
+      }
+    }
+
+    if (!submission.form.webhookUrl) {
       throw new Error('Submission or webhook config not found');
     }
     if (
@@ -398,9 +969,45 @@ export class WebhookService implements OnModuleInit, OnModuleDestroy {
   private webhookData(
     form: Parameters<WebhookService['dispatch']>[0],
     submission: Parameters<WebhookService['dispatch']>[1],
+    kind: WebhookKind = WebhookKind.STANDARD,
   ) {
     const payment = submission.payment;
     const pricing = payment ? computePaymentPricing(payment) : null;
+    if (kind === WebhookKind.ABANDONED_CART) {
+      return {
+        event: 'abandoned_cart',
+        formKey: form.key,
+        formTitle: form.title,
+        submissionId: submission.id,
+        payload: withoutUtmWhenDisabled(
+          submission.payload,
+          form.sendUtmToWebhook,
+        ),
+        createdAt: submission.createdAt.toISOString(),
+        ...(payment &&
+          pricing && {
+            payment: {
+              id: payment.id || null,
+              invoiceNumber: payment.invoiceNumber ?? null,
+              productId: payment.productId,
+              productSku: payment.product?.sku ?? null,
+              productTitle: payment.product?.title ?? null,
+              quantity: pricing.quantity,
+              unitPrice: pricing.unitPrice,
+              unitSpecialPrice: pricing.unitSpecialPrice,
+              totalDiscount: pricing.totalDiscount,
+              amount: payment.amount,
+              status: payment.status,
+              paid: false,
+              refId: payment.refId,
+              errorMessage: payment.errorMessage ?? null,
+              verifiedAt: payment.verifiedAt?.toISOString() ?? null,
+              settledAt: payment.settledAt?.toISOString() ?? null,
+            },
+          }),
+      };
+    }
+
     return {
       formKey: form.key,
       formTitle: form.title,
@@ -605,11 +1212,13 @@ export class WebhookService implements OnModuleInit, OnModuleDestroy {
       durationMs: number | null;
     },
     db: Pick<Prisma.TransactionClient, 'webhookInvocation'> = this.prisma,
+    kind: WebhookKind = WebhookKind.STANDARD,
   ) {
     await db.webhookInvocation
       .create({
         data: {
           submissionId,
+          kind,
           attempt,
           requestUrl: result.requestUrl,
           requestBody: result.requestBody,

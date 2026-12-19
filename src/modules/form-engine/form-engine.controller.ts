@@ -31,6 +31,15 @@ export class FormEngineController {
     return this.forms.submit(key, this.withUtms(body, query), host);
   }
 
+  @Post(':key/orders')
+  createOrder(
+    @Param('key') key: string,
+    @Body() body: Record<string, unknown>,
+    @Query() query: Record<string, string>,
+  ) {
+    return this.forms.createOrder(key, this.withUtms(body, query));
+  }
+
   @Post(':key/otp')
   requestOtp(
     @Param('key') key: string,
