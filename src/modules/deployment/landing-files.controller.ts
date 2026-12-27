@@ -14,11 +14,12 @@ import { Response } from 'express';
 import { existsSync } from 'fs';
 import { join, resolve } from 'path';
 import { AdminTokenGuard } from '../../common/guards/admin-token.guard';
+import { MasterOnlyGuard } from '../../common/guards/master-only.guard';
 import { FileService } from './file.service';
 import { DeploymentService } from './deployment.service';
 
 @Controller('spadmin/files')
-@UseGuards(AdminTokenGuard)
+@UseGuards(MasterOnlyGuard, AdminTokenGuard)
 export class LandingFilesController {
   constructor(
     private readonly files: FileService,

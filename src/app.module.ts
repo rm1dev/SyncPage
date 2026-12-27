@@ -7,6 +7,7 @@ import { DeploymentModule } from './modules/deployment/deployment.module';
 import { SyncModule } from './modules/sync/sync.module';
 import { StaticModule } from './modules/static/static.module';
 import { AdminModule } from './modules/admin/admin.module';
+import { AdminAuthModule } from './modules/admin-auth/admin-auth.module';
 import { NodesModule } from './modules/nodes/nodes.module';
 import { HealthController } from './common/health.controller';
 import { PaymentsModule } from './modules/payments/payments.module';
@@ -22,6 +23,7 @@ import { isMaster } from './config/role';
       ignoreEnvFile: process.env.NODE_ENV === 'production',
     }),
     PrismaModule,
+    AdminAuthModule,
     PaymentsModule,
     FormEngineModule,
     DeploymentModule,

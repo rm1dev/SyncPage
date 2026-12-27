@@ -89,10 +89,12 @@
       <button type="submit" class="btn btn-primary" style="height: 38px;">
         <span>فیلتر و گزارش</span>
       </button>
+      {{#if can.paymentsExport}}
       <button type="submit" formaction="/spadmin/payments/export/excel" class="btn btn-secondary" style="height: 38px; display: inline-flex; align-items: center; gap: 0.4rem; background: #059669; border-color: #059669; color: white;">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
         <span>خروجی اکسل</span>
       </button>
+      {{/if}}
     </div>
   </form>
 </div>
@@ -116,7 +118,9 @@
           <th>شماره کارت</th>
           <th>نود مبدا</th>
           <th>تاریخ ثبت / تایید</th>
+          {{#if can.paymentsLeadInfo}}
           <th>اطلاعات لید</th>
+          {{/if}}
         </tr>
       </thead>
       <tbody>
@@ -152,6 +156,9 @@
             {{else}}
               <span class="status-pill status-err" style="font-size: 0.8rem; background: rgba(239, 68, 68, 0.15); color: #ef4444; border: 1px solid rgba(239, 68, 68, 0.3);">ناموفق</span>
             {{/if}}
+            {{#if errorMessage}}
+              <div style="color: #ef4444; font-size: 0.75rem; margin-top: 0.25rem;">خطا: {{errorMessage}}</div>
+            {{/if}}
           </td>
           <td style="white-space: nowrap;">
             {{#if refId}}
@@ -176,6 +183,7 @@
               <div style="font-size: 0.75rem; color: #10b981; margin-top: 0.2rem;">تایید: {{verifiedAtFa}}</div>
             {{/if}}
           </td>
+          {{#if ../can.paymentsLeadInfo}}
           <td>
             {{#if submissionPayload}}
               <details style="cursor: pointer;">
@@ -185,14 +193,12 @@
             {{else}}
               <span style="color: var(--text-muted); font-size: 0.8rem;">—</span>
             {{/if}}
-            {{#if errorMessage}}
-              <div style="color: #ef4444; font-size: 0.75rem; margin-top: 0.25rem;">خطا: {{errorMessage}}</div>
-            {{/if}}
           </td>
+          {{/if}}
         </tr>
         {{else}}
         <tr>
-          <td colspan="10" style="text-align: center; color: var(--text-muted); padding: 2rem;">
+          <td colspan="{{#if can.paymentsLeadInfo}}10{{else}}9{{/if}}" style="text-align: center; color: var(--text-muted); padding: 2rem;">
             هیچ پرداختی با شرایط انتخابی ثبت نشده است.
           </td>
         </tr>

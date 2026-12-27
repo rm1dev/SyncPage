@@ -33,6 +33,8 @@ async function bootstrap() {
       partialsDir: join(viewsPath, 'partials'),
       helpers: {
         eq: (a: unknown, b: unknown) => a === b,
+        includes: (list: unknown, value: unknown) =>
+          Array.isArray(list) && list.includes(value),
         json: (ctx: unknown) => JSON.stringify(ctx, null, 2),
       },
     }),

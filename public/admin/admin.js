@@ -5834,3 +5834,176 @@ function initTomSelect() {
 }
 
 document.addEventListener('DOMContentLoaded', initTomSelect);
+
+// =====================================================================
+//  Multi-User Auth & RBAC UI Enhancements
+// =====================================================================
+function initAuthAndUsersUi() {
+  // 1. Show/hide password toggle buttons
+  document.querySelectorAll('[data-toggle-password]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const targetId = btn.getAttribute('data-toggle-password');
+      const input = targetId
+        ? /** @type {HTMLInputElement | null} */ (
+            document.getElementById(targetId)
+          )
+        : null;
+      if (!input) return;
+
+      const showing = input.type === 'password';
+      input.type = showing ? 'text' : 'password';
+      btn.classList.toggle('is-visible', showing);
+      btn.setAttribute('aria-pressed', showing ? 'true' : 'false');
+      btn.setAttribute(
+        'title',
+        showing ? 'مخفی کردن رمز عبور' : 'نمایش رمز عبور',
+      );
+    });
+  });
+
+  // 2. Client-side password confirmation validation
+  document
+    .querySelectorAll('form[data-confirm-password-form]')
+    .forEach((form) => {
+      const passInput = /** @type {HTMLInputElement | null} */ (
+        form.querySelector('input[name="password"]')
+      );
+      const confirmInput = /** @type {HTMLInputElement | null} */ (
+        form.querySelector('input[name="confirmPassword"]')
+      );
+      const errEl = form.querySelector('[data-password-match-error]');
+      if (!passInput || !confirmInput) return;
+
+      const validateMatch = () => {
+        const hasConfirmValue = confirmInput.value.length > 0;
+        const mismatch =
+          hasConfirmValue && passInput.value !== confirmInput.value;
+        confirmInput.setCustomValidity(
+          mismatch ? 'رمز عبور و تکرار آن یکسان نیستند.' : '',
+        );
+        if (errEl) errEl.hidden = !mismatch;
+        return !mismatch;
+      };
+
+      passInput.addEventListener('input', validateMatch);
+      confirmInput.addEventListener('input', validateMatch);
+
+      form.addEventListener('submit', (event) => {
+        const mismatch = passInput.value !== confirmInput.value;
+        if (mismatch) {
+          confirmInput.setCustomValidity('رمز عبور و تکرار آن یکسان نیستند.');
+          if (errEl) errEl.hidden = false;
+          event.preventDefault();
+          confirmInput.reportValidity();
+          confirmInput.focus();
+        } else {
+          confirmInput.setCustomValidity('');
+          if (errEl) errEl.hidden = true;
+        }
+      });
+    });
+
+  // 3. Users management form toggle
+  const toggleUserFormBtn = document.getElementById('btn-toggle-user-form');
+  const userFormCard = document.getElementById('user-form-card');
+  if (toggleUserFormBtn && userFormCard) {
+    toggleUserFormBtn.addEventListener('click', () => {
+      const isHidden =
+        userFormCard.style.display === 'none' ||
+        userFormCard.style.display === '';
+      userFormCard.style.display = isHidden ? 'block' : 'none';
+      if (isHidden) {
+        userFormCard.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        const firstInput = /** @type {HTMLInputElement | null} */ (
+          userFormCard.querySelector(
+            'input:not([disabled]):not([readonly]):not([type="hidden"])',
+          )
+        );
+        if (firstInput) firstInput.focus();
+      }
+    });
+  }
+
+  // 4. Role selector & granular permissions UI
+  const roleSelect = /** @type {HTMLSelectElement | null} */ (
+    document.getElementById('userRole')
+  );
+  const permsSection = document.getElementById('user-permissions-section');
+  const superNote = document.getElementById('super-admin-perms-note');
+  const selectedCountEl = document.getElementById('selected-permissions-count');
+  const permCheckboxes = permsSection
+    ? Array.from(
+        permsSection.querySelectorAll('input[type="checkbox"][name="permissions"]'),
+      )
+    : [];
+  const presetButtons = permsSection
+    ? Array.from(permsSection.querySelectorAll('[data-permission-preset]'))
+    : [];
+
+  const parseCsv = (raw) =>
+    String(raw || '')
+      .split(',')
+      .map((item) => item.trim())
+      .filter(Boolean);
+
+  const syncPermissionsUi = () => {
+    const selectedSet = new Set();
+    permCheckboxes.forEach((checkbox) => {
+      const cb = /** @type {HTMLInputElement} */ (checkbox);
+      const card = cb.closest('.permission-card');
+      if (card) card.classList.toggle('is-checked', cb.checked);
+      if (cb.checked) selectedSet.add(cb.value);
+    });
+
+    if (selectedCountEl) {
+      selectedCountEl.textContent = `${selectedSet.size} دسترسی انتخاب‌شده`;
+    }
+
+    presetButtons.forEach((btn) => {
+      const presetValues = parseCsv(btn.getAttribute('data-permission-preset'));
+      const matches =
+        presetValues.length === selectedSet.size &&
+        presetValues.every((value) => selectedSet.has(value));
+      btn.classList.toggle('is-active', matches);
+    });
+  };
+
+  const syncRoleUi = () => {
+    if (!roleSelect) return;
+    const isSuperAdmin = roleSelect.value === 'SUPER_ADMIN';
+    if (permsSection) permsSection.hidden = isSuperAdmin;
+    if (superNote) superNote.hidden = !isSuperAdmin;
+    permCheckboxes.forEach((checkbox) => {
+      /** @type {HTMLInputElement} */ (checkbox).disabled = isSuperAdmin;
+    });
+    if (!isSuperAdmin) syncPermissionsUi();
+  };
+
+  if (roleSelect) {
+    roleSelect.addEventListener('change', syncRoleUi);
+    syncRoleUi();
+  }
+
+  permCheckboxes.forEach((checkbox) => {
+    checkbox.addEventListener('change', syncPermissionsUi);
+  });
+
+  presetButtons.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const presetSet = new Set(
+        parseCsv(btn.getAttribute('data-permission-preset')),
+      );
+      permCheckboxes.forEach((checkbox) => {
+        const cb = /** @type {HTMLInputElement} */ (checkbox);
+        cb.checked = presetSet.has(cb.value);
+      });
+      syncPermissionsUi();
+    });
+  });
+
+  if (permsSection) {
+    syncPermissionsUi();
+  }
+}
+
+document.addEventListener('DOMContentLoaded', initAuthAndUsersUi);

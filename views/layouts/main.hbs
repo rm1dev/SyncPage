@@ -11,8 +11,10 @@
   <!-- DatePicker شمسی (جلالی) — کاملاً لوکال -->
   <link rel="stylesheet" href="/public/vendor/jalali-datepicker/jalali-datepicker.css" />
 </head>
-<body class="{{#if (eq active 'login')}}login-body{{/if}}">
-  {{#if (eq active 'login')}}
+<body class="{{#if standaloneLayout}}login-body{{else}}{{#if (eq active 'login')}}login-body{{/if}}{{/if}}">
+  {{#if standaloneLayout}}
+    {{{body}}}
+  {{else if (eq active 'login')}}
     {{{body}}}
   {{else}}
     <div class="admin-container">

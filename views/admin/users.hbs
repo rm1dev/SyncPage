@@ -1,0 +1,352 @@
+<header class="page-header">
+  <div class="page-header-title">
+    <div style="display: flex; align-items: center; gap: 0.75rem;">
+      <button id="mobile-nav-toggle" class="mobile-nav-toggle" aria-label="Toggle Sidebar">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+      </button>
+      <h1>مدیریت کاربران</h1>
+    </div>
+    <span class="subtitle">تعریف کاربران پنل، مدیریت نقش‌ها و تعیین سطوح دسترسی</span>
+  </div>
+  <button type="button" class="btn btn-primary" id="btn-toggle-user-form">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><line x1="20" y1="8" x2="20" y2="14"/><line x1="23" y1="11" x2="17" y2="11"/></svg>
+    <span>افزودن کاربر جدید</span>
+  </button>
+</header>
+
+<div class="stats-grid">
+  <div class="stat-card">
+    <div class="stat-info">
+      <span class="stat-label">کل کاربران</span>
+      <span class="stat-value">{{stats.totalCount}}</span>
+    </div>
+    <div class="stat-icon">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+    </div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-info">
+      <span class="stat-label">کاربران فعال</span>
+      <span class="stat-value">{{stats.activeCount}}</span>
+    </div>
+    <div class="stat-icon" style="background: rgba(16, 185, 129, 0.12); color: var(--color-success);">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
+    </div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-info">
+      <span class="stat-label">مدیران ارشد</span>
+      <span class="stat-value">{{stats.superAdminCount}}</span>
+    </div>
+    <div class="stat-icon" style="background: rgba(99, 102, 241, 0.14); color: #818cf8;">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+    </div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-info">
+      <span class="stat-label">نشست‌های فعال</span>
+      <span class="stat-value">{{stats.activeSessionsTotal}}</span>
+    </div>
+    <div class="stat-icon" style="background: rgba(245, 158, 11, 0.12); color: var(--color-warning);">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+    </div>
+  </div>
+</div>
+
+{{#if flash}}
+  <div class="alert alert-ok">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg>
+    <span>{{flash}}</span>
+  </div>
+{{/if}}
+{{#if error}}
+  <div class="alert alert-error">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+    <span>{{error}}</span>
+  </div>
+{{/if}}
+
+{{!-- کارت تغییر رمز عبور کاربر --}}
+{{#if resetPasswordUser}}
+<div id="reset-password-card" class="content-wrapper reset-password-card">
+  <div class="section-header">
+    <span>تغییر رمز عبور: {{resetPasswordUser.displayName}} <code dir="ltr">@{{resetPasswordUser.username}}</code></span>
+    <a href="/spadmin/users" class="btn btn-subtle btn-sm">بستن فرم</a>
+  </div>
+
+  <div class="user-inline-notice">
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+    <span>با ذخیره رمز عبور جدید، تمام نشست‌های فعال این کاربر بلافاصله خاتمه یافته و برای ورود مجدد نیاز به رمز جدید خواهد داشت.</span>
+  </div>
+
+  <form method="POST" action="/spadmin/users/{{resetPasswordUser.id}}/password" data-confirm-password-form style="max-width: 720px;">
+    <div class="grid-2">
+      <div class="form-group">
+        <label class="form-label" for="resetPassword">رمز عبور جدید</label>
+        <div class="password-field-wrap">
+          <input class="form-control" id="resetPassword" name="password" type="password" dir="ltr" autocomplete="new-password" minlength="8" placeholder="حداقل ۸ کاراکتر" required autofocus />
+          <button type="button" class="password-toggle-btn" data-toggle-password="resetPassword" aria-label="نمایش یا مخفی کردن رمز عبور جدید" aria-pressed="false" title="نمایش رمز عبور">
+            <svg class="icon-eye" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+            <svg class="icon-eye-off" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="form-group">
+        <label class="form-label" for="resetConfirmPassword">تکرار رمز عبور جدید</label>
+        <div class="password-field-wrap">
+          <input class="form-control" id="resetConfirmPassword" name="confirmPassword" type="password" dir="ltr" autocomplete="new-password" minlength="8" placeholder="تکرار رمز عبور جدید" required />
+          <button type="button" class="password-toggle-btn" data-toggle-password="resetConfirmPassword" aria-label="نمایش یا مخفی کردن تکرار رمز عبور جدید" aria-pressed="false" title="نمایش رمز عبور">
+            <svg class="icon-eye" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+            <svg class="icon-eye-off" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
+          </button>
+        </div>
+        <small class="form-error-msg" data-password-match-error hidden>رمز عبور و تکرار آن یکسان نیستند.</small>
+      </div>
+    </div>
+
+    <div style="display: flex; gap: 0.75rem; flex-wrap: wrap;">
+      <button type="submit" class="btn btn-primary">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
+        <span>ذخیره رمز جدید</span>
+      </button>
+      <a href="/spadmin/users" class="btn btn-secondary">انصراف</a>
+    </div>
+  </form>
+</div>
+{{/if}}
+
+{{!-- فرم ایجاد یا ویرایش کاربر --}}
+<div id="user-form-card" class="content-wrapper" style="{{#if showForm}}display: block;{{else}}display: none;{{/if}} margin-bottom: 2rem;">
+  <div class="section-header">
+    <span>{{#if editUser}}ویرایش کاربر: {{editUser.displayName}}{{else}}افزودن کاربر جدید{{/if}}</span>
+    <a href="/spadmin/users" class="btn btn-subtle btn-sm">بستن فرم</a>
+  </div>
+
+  <form method="POST" action="{{#if editUser}}/spadmin/users/{{editUser.id}}{{else}}/spadmin/users{{/if}}" {{#unless editUser}}data-confirm-password-form{{/unless}}>
+    <div class="grid-2">
+      <div class="form-group">
+        <label class="form-label" for="userUsername">نام کاربری</label>
+        {{#if editUser}}
+          <input class="form-control" id="userUsername" type="text" dir="ltr" value="{{editUser.username}}" disabled readonly />
+          <small class="form-hint">نام کاربری پس از ایجاد قابل تغییر نیست.</small>
+        {{else}}
+          <input class="form-control" id="userUsername" name="username" type="text" dir="ltr" autocomplete="off" placeholder="مثلاً: ali.rezaei" pattern="[a-z0-9._-]+" title="فقط حروف کوچک انگلیسی، اعداد و کاراکترهای . _ - مجاز است" required />
+          <small class="form-hint">فقط حروف کوچک انگلیسی، اعداد و کاراکترهای <code dir="ltr">. _ -</code></small>
+        {{/if}}
+      </div>
+
+      <div class="form-group">
+        <label class="form-label" for="userDisplayName">نام نمایشی</label>
+        <input class="form-control" id="userDisplayName" name="displayName" type="text" placeholder="مثلاً: علی رضایی" value="{{editUser.displayName}}" required />
+      </div>
+    </div>
+
+    {{#unless editUser}}
+    <div class="grid-2">
+      <div class="form-group">
+        <label class="form-label" for="userPassword">رمز عبور</label>
+        <div class="password-field-wrap">
+          <input class="form-control" id="userPassword" name="password" type="password" dir="ltr" autocomplete="new-password" minlength="8" placeholder="حداقل ۸ کاراکتر" required />
+          <button type="button" class="password-toggle-btn" data-toggle-password="userPassword" aria-label="نمایش یا مخفی کردن رمز عبور" aria-pressed="false" title="نمایش رمز عبور">
+            <svg class="icon-eye" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+            <svg class="icon-eye-off" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="form-group">
+        <label class="form-label" for="userConfirmPassword">تکرار رمز عبور</label>
+        <div class="password-field-wrap">
+          <input class="form-control" id="userConfirmPassword" name="confirmPassword" type="password" dir="ltr" autocomplete="new-password" minlength="8" placeholder="تکرار رمز عبور" required />
+          <button type="button" class="password-toggle-btn" data-toggle-password="userConfirmPassword" aria-label="نمایش یا مخفی کردن تکرار رمز عبور" aria-pressed="false" title="نمایش رمز عبور">
+            <svg class="icon-eye" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+            <svg class="icon-eye-off" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
+          </button>
+        </div>
+        <small class="form-error-msg" data-password-match-error hidden>رمز عبور و تکرار آن یکسان نیستند.</small>
+      </div>
+    </div>
+    {{/unless}}
+
+    <div class="grid-2" style="align-items: end;">
+      <div class="form-group">
+        <label class="form-label" for="userRole">نقش کاربری</label>
+        <select class="form-control" id="userRole" name="role" data-tom-select-off>
+          <option value="USER" {{#if editUser}}{{#unless editUser.isSuperAdmin}}selected{{/unless}}{{else}}selected{{/if}}>کاربر با دسترسی انتخابی</option>
+          <option value="SUPER_ADMIN" {{#if editUser.isSuperAdmin}}selected{{/if}}>مدیر ارشد (دسترسی کامل)</option>
+        </select>
+      </div>
+
+      <div class="form-group">
+        <label class="user-checkbox-card" for="userIsActive">
+          <input type="checkbox" id="userIsActive" name="isActive" value="1" {{#if editUser}}{{#if editUser.isActive}}checked{{/if}}{{else}}checked{{/if}} />
+          <div>
+            <strong>حساب کاربری فعال باشد</strong>
+            <small>در صورت غیرفعال بودن، امکان ورود به پنل وجود ندارد.</small>
+          </div>
+        </label>
+      </div>
+    </div>
+
+    <div id="super-admin-perms-note" class="super-admin-perms-note" {{#unless editUser.isSuperAdmin}}hidden{{/unless}}>
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/></svg>
+      <div>
+        <strong>دسترسی کامل مدیر ارشد</strong>
+        <p>مدیران ارشد به‌صورت خودکار به تمام بخش‌های پنل، اطلاعات لید در پرداخت‌ها و مدیریت کاربران دسترسی کامل دارند و نیازی به انتخاب دسترسی‌های جزئی نیست.</p>
+      </div>
+    </div>
+
+    <div id="user-permissions-section" class="user-permissions-section" {{#if editUser.isSuperAdmin}}hidden{{/if}}>
+      <div class="permission-section-header">
+        <div>
+          <h3>دسترسی‌های جزئی</h3>
+          <p class="field-help-text">مجوزهای دقیق مورد نیاز این کاربر را انتخاب کنید یا از الگوهای آماده استفاده نمایید.</p>
+        </div>
+        <span class="status-pill" id="selected-permissions-count"></span>
+      </div>
+
+      {{#if permissionPresets.length}}
+      <div class="permission-presets">
+        {{#each permissionPresets}}
+          <button type="button" class="btn btn-subtle btn-sm permission-preset-btn" data-permission-preset="{{permissionsCsv}}" title="{{description}}">
+            {{label}}
+          </button>
+        {{/each}}
+      </div>
+      {{/if}}
+
+      <div class="permission-grid">
+        {{#each permissionOptions}}
+          <label class="permission-card {{#if checked}}is-checked{{/if}}" data-permission-group="{{group}}">
+            <input type="checkbox" name="permissions" value="{{key}}" {{#if checked}}checked{{/if}} />
+            <div class="permission-card-body">
+              <div class="permission-card-title">{{label}}</div>
+              <div class="permission-card-desc">{{description}}</div>
+              <code class="permission-card-key" dir="ltr">{{key}}</code>
+            </div>
+          </label>
+        {{/each}}
+      </div>
+    </div>
+
+    <div style="display: flex; gap: 0.75rem; flex-wrap: wrap; margin-top: 1.5rem;">
+      <button type="submit" class="btn btn-primary">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
+        <span>{{#if editUser}}ذخیره تغییرات{{else}}ایجاد کاربر{{/if}}</span>
+      </button>
+      <a href="/spadmin/users" class="btn btn-secondary">انصراف</a>
+    </div>
+  </form>
+</div>
+
+{{!-- جدول کاربران --}}
+<div class="content-wrapper">
+  <div class="section-header">
+    <span>لیست کاربران</span>
+    <span class="status-pill">{{users.length}} کاربر</span>
+  </div>
+
+  <div class="table-responsive">
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th>کاربر</th>
+          <th>نقش</th>
+          <th>دسترسی‌ها</th>
+          <th>وضعیت</th>
+          <th>آخرین ورود</th>
+          <th class="actions">عملیات</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{#each users}}
+        <tr>
+          <td>
+            <div class="user-cell-name">
+              <strong>{{displayName}}</strong>
+              {{#if isSelf}}
+                <span class="user-self-badge">شما</span>
+              {{/if}}
+            </div>
+            <div class="user-cell-meta">
+              <code dir="ltr">@{{username}}</code>
+              {{#if createdAtFa}}
+                <span class="user-created-at">ثبت: {{createdAtFa}}</span>
+              {{/if}}
+            </div>
+          </td>
+          <td style="white-space: nowrap;">
+            {{#if isSuperAdmin}}
+              <span class="role-badge role-badge-super">{{roleLabel}}</span>
+            {{else}}
+              <span class="role-badge role-badge-user">{{roleLabel}}</span>
+            {{/if}}
+          </td>
+          <td>
+            {{#if isSuperAdmin}}
+              <span class="perm-pill perm-pill-full">دسترسی کامل</span>
+            {{else if permissionLabels.length}}
+              <div class="user-perm-pills">
+                {{#each permissionLabels}}
+                  <span class="perm-pill" title="{{key}}">{{label}}</span>
+                {{/each}}
+              </div>
+            {{else}}
+              <span class="perm-pill perm-pill-empty">بدون دسترسی</span>
+            {{/if}}
+          </td>
+          <td style="white-space: nowrap;">
+            <div class="user-status-cell">
+              {{#if isActive}}
+                <span class="status-pill status-ok">فعال</span>
+              {{else}}
+                <span class="status-pill status-err">غیرفعال</span>
+              {{/if}}
+              {{#if activeSessionsCount}}
+                <span class="session-count-badge">{{activeSessionsCount}} نشست فعال</span>
+              {{/if}}
+            </div>
+          </td>
+          <td style="white-space: nowrap; font-size: 0.85rem;">
+            {{#if lastLoginAtFa}}
+              <span>{{lastLoginAtFa}}</span>
+            {{else}}
+              <span style="color: var(--text-muted);">هنوز وارد نشده</span>
+            {{/if}}
+          </td>
+          <td class="actions">
+            <div class="user-actions-group">
+              <a href="/spadmin/users?edit={{id}}" class="btn-subtle">ویرایش</a>
+              <a href="/spadmin/users?resetPassword={{id}}" class="btn-subtle">تغییر رمز</a>
+              {{#if activeSessionsCount}}
+                <form method="POST" action="/spadmin/users/{{id}}/revoke-sessions" class="inline-action-form" onsubmit="return confirm('تمام نشست‌های فعال کاربر «{{displayName}}» خاتمه یابد؟');">
+                  <button type="submit" class="btn-subtle btn-subtle-warn">خروج از همه دستگاه‌ها</button>
+                </form>
+              {{/if}}
+              {{#unless isSelf}}
+                <form method="POST" action="/spadmin/users/{{id}}/toggle-active" class="inline-action-form">
+                  {{#if isActive}}
+                    <button type="submit" class="btn-subtle btn-subtle-warn">غیرفعال‌سازی</button>
+                  {{else}}
+                    <button type="submit" class="btn-subtle btn-subtle-ok">فعال‌سازی</button>
+                  {{/if}}
+                </form>
+                <form method="POST" action="/spadmin/users/{{id}}/delete" class="inline-action-form" onsubmit="return confirm('آیا از حذف کاربر «{{displayName}}» اطمینان دارید؟');">
+                  <button type="submit" class="btn-subtle btn-subtle-danger">حذف</button>
+                </form>
+              {{/unless}}
+            </div>
+          </td>
+        </tr>
+        {{else}}
+        <tr>
+          <td colspan="6" style="text-align: center; color: var(--text-muted); padding: 2rem;">
+            هنوز کاربری ثبت نشده است.
+          </td>
+        </tr>
+        {{/each}}
+      </tbody>
+    </table>
+  </div>
+</div>

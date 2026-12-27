@@ -4013,3 +4013,663 @@ tr.category-row:hover .category-hover-actions {
 .abandoned-webhook-builder {
   margin-top: 0.75rem;
 }
+
+/* ==========================================================================
+   Multi-User Auth, RBAC, Sidebar User Card & Users Management
+   ========================================================================== */
+
+/* Keep sidebar scrollable on shorter viewports with user card + users link */
+.sidebar-brand {
+  margin-bottom: 1.25rem;
+}
+
+.sidebar-nav {
+  overflow-y: auto;
+  min-height: 0;
+  padding-left: 0.2rem;
+}
+
+.sidebar-user-card {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  padding: 0.7rem 0.75rem;
+  margin-bottom: 1.1rem;
+  border-radius: var(--radius-md);
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid var(--glass-border);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+
+.sidebar-user-avatar {
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-full);
+  background: rgba(6, 182, 212, 0.14);
+  border: 1px solid rgba(6, 182, 212, 0.28);
+  color: var(--accent-primary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.sidebar-user-avatar svg {
+  width: 18px;
+  height: 18px;
+}
+
+.sidebar-user-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+
+.sidebar-user-name {
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: var(--text-main);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sidebar-user-handle {
+  font-size: 0.74rem;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: right;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+/* Role badges */
+.role-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.2rem 0.55rem;
+  border-radius: var(--radius-full);
+  font-size: 0.72rem;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.role-badge-super {
+  background: rgba(99, 102, 241, 0.18);
+  color: #c7d2fe;
+  border: 1px solid rgba(129, 140, 248, 0.35);
+}
+
+.role-badge-user {
+  background: rgba(6, 182, 212, 0.14);
+  color: #a5f3fc;
+  border: 1px solid rgba(6, 182, 212, 0.3);
+}
+
+/* Login & Setup pages */
+.login-card .form-group {
+  text-align: right;
+}
+
+.setup-card {
+  max-width: 580px;
+}
+
+.setup-card-header {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin-bottom: 1.75rem;
+}
+
+.setup-card-header .login-logo {
+  margin-bottom: 1rem;
+}
+
+.setup-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.25rem 0.85rem;
+  border-radius: var(--radius-full);
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--accent-primary);
+  background: rgba(6, 182, 212, 0.12);
+  border: 1px solid rgba(6, 182, 212, 0.3);
+  margin-bottom: 0.75rem;
+}
+
+.setup-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.65rem;
+  width: 100%;
+  margin-top: 0.9rem;
+  padding: 0.9rem 1rem;
+  border-radius: var(--radius-md);
+  background: rgba(15, 23, 42, 0.6);
+  border: 1px solid rgba(6, 182, 212, 0.22);
+  color: var(--text-muted);
+  font-size: 0.84rem;
+  line-height: 1.7;
+  text-align: right;
+}
+
+.setup-notice svg {
+  color: var(--accent-primary);
+  flex-shrink: 0;
+  margin-top: 0.2rem;
+}
+
+.setup-notice p {
+  margin: 0;
+}
+
+.form-error-msg {
+  display: block;
+  margin-top: 0.4rem;
+  font-size: 0.8rem;
+  color: #fda4af;
+}
+
+.form-error-msg[hidden],
+.super-admin-perms-note[hidden],
+.user-permissions-section[hidden] {
+  display: none !important;
+}
+
+/* Password input with visibility toggle (LTR input inside RTL layout -> button on right) */
+.password-field-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.password-field-wrap .form-control {
+  padding-right: 2.85rem;
+  padding-left: 1.15rem;
+}
+
+.password-toggle-btn {
+  position: absolute;
+  right: 0.55rem;
+  left: auto;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 32px;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition:
+    color var(--transition-fast),
+    background var(--transition-fast);
+}
+
+.password-toggle-btn:hover {
+  color: var(--text-main);
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.password-toggle-btn:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 1px;
+}
+
+.password-toggle-btn .icon-eye-off {
+  display: none;
+}
+
+.password-toggle-btn.is-visible .icon-eye {
+  display: none;
+}
+
+.password-toggle-btn.is-visible .icon-eye-off {
+  display: block;
+}
+
+/* Forbidden (403) card */
+.forbidden-card {
+  max-width: 560px;
+  margin: 2.5rem auto;
+  padding: 3rem 2.25rem;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.9rem;
+}
+
+.forbidden-icon {
+  width: 78px;
+  height: 78px;
+  border-radius: var(--radius-full);
+  background: var(--color-danger-bg);
+  border: 1px solid rgba(244, 63, 94, 0.35);
+  color: var(--color-danger);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 0 28px rgba(244, 63, 94, 0.18);
+}
+
+.forbidden-code {
+  font-size: 3rem;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 2px;
+  background: linear-gradient(135deg, #f43f5e 0%, #fb7185 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+.forbidden-title {
+  font-size: 1.35rem;
+  font-weight: 700;
+  color: var(--text-main);
+}
+
+.forbidden-message {
+  color: var(--text-muted);
+  font-size: 0.95rem;
+  line-height: 1.75;
+  max-width: 440px;
+  margin-bottom: 0.75rem;
+}
+
+.forbidden-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+/* Users Management page */
+.reset-password-card {
+  border-color: rgba(245, 158, 11, 0.32);
+  margin-bottom: 2rem;
+}
+
+.user-inline-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.65rem;
+  padding: 0.85rem 1rem;
+  margin-bottom: 1.5rem;
+  border-radius: var(--radius-md);
+  background: var(--color-warning-bg);
+  border: 1px solid rgba(245, 158, 11, 0.3);
+  color: #fde68a;
+  font-size: 0.86rem;
+  line-height: 1.6;
+}
+
+.user-inline-notice svg {
+  flex-shrink: 0;
+  margin-top: 0.15rem;
+}
+
+.user-checkbox-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+  padding: 0.82rem 1rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--glass-border);
+  background: rgba(15, 23, 42, 0.65);
+  cursor: pointer;
+  transition: border-color var(--transition-fast);
+}
+
+.user-checkbox-card:hover {
+  border-color: rgba(6, 182, 212, 0.35);
+}
+
+.user-checkbox-card input[type='checkbox'] {
+  width: 18px;
+  height: 18px;
+  margin-top: 0.2rem;
+  accent-color: var(--accent-primary);
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.user-checkbox-card strong {
+  display: block;
+  font-size: 0.9rem;
+  color: var(--text-main);
+}
+
+.user-checkbox-card small {
+  display: block;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  margin-top: 0.15rem;
+}
+
+.super-admin-perms-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.85rem;
+  padding: 1rem 1.2rem;
+  border-radius: var(--radius-md);
+  background: rgba(99, 102, 241, 0.12);
+  border: 1px solid rgba(129, 140, 248, 0.32);
+  color: #e0e7ff;
+  margin-top: 0.5rem;
+}
+
+.super-admin-perms-note svg {
+  color: #a5b4fc;
+  flex-shrink: 0;
+  margin-top: 0.15rem;
+}
+
+.super-admin-perms-note strong {
+  display: block;
+  font-size: 0.94rem;
+  margin-bottom: 0.2rem;
+}
+
+.super-admin-perms-note p {
+  margin: 0;
+  font-size: 0.84rem;
+  color: #c7d2fe;
+  line-height: 1.65;
+}
+
+.user-permissions-section {
+  margin-top: 0.5rem;
+  padding: 1.25rem;
+  border-radius: var(--radius-md);
+  background: rgba(0, 0, 0, 0.22);
+  border: 1px solid var(--glass-border);
+}
+
+.permission-section-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 1rem;
+  flex-wrap: wrap;
+  margin-bottom: 1rem;
+}
+
+.permission-section-header h3 {
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--text-main);
+  margin-bottom: 0.2rem;
+}
+
+.permission-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-bottom: 1.15rem;
+  padding-bottom: 1rem;
+  border-bottom: 1px solid var(--glass-border);
+}
+
+.permission-preset-btn.is-active {
+  background: var(--accent-gradient);
+  color: #ffffff;
+  border-color: transparent;
+  box-shadow: 0 3px 12px rgba(6, 182, 212, 0.3);
+}
+
+.permission-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  gap: 0.85rem;
+}
+
+.permission-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+  padding: 0.95rem 1rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--glass-border);
+  background: rgba(15, 23, 42, 0.58);
+  cursor: pointer;
+  transition:
+    border-color var(--transition-fast),
+    background var(--transition-fast),
+    transform var(--transition-fast);
+}
+
+.permission-card:hover {
+  border-color: rgba(6, 182, 212, 0.38);
+  background: rgba(30, 41, 59, 0.65);
+}
+
+.permission-card.is-checked,
+.permission-card:has(input[type='checkbox']:checked) {
+  border-color: rgba(6, 182, 212, 0.55);
+  background: rgba(6, 182, 212, 0.1);
+}
+
+.permission-card input[type='checkbox'] {
+  width: 18px;
+  height: 18px;
+  margin-top: 0.2rem;
+  accent-color: var(--accent-primary);
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.permission-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  min-width: 0;
+}
+
+.permission-card-title {
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--text-main);
+}
+
+.permission-card-desc {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  line-height: 1.5;
+}
+
+.permission-card-key {
+  align-self: flex-start;
+  margin-top: 0.2rem;
+  font-size: 0.72rem;
+  padding: 0.1rem 0.4rem;
+}
+
+/* Users table cells & action buttons */
+.user-cell-name {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+
+.user-self-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.1rem 0.45rem;
+  border-radius: var(--radius-full);
+  font-size: 0.7rem;
+  font-weight: 600;
+  background: rgba(6, 182, 212, 0.16);
+  color: var(--accent-primary);
+  border: 1px solid rgba(6, 182, 212, 0.3);
+}
+
+.user-cell-meta {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  margin-top: 0.3rem;
+}
+
+.user-cell-meta code {
+  font-size: 0.76rem;
+  padding: 0.1rem 0.4rem;
+}
+
+.user-created-at {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+.user-perm-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  max-width: 320px;
+}
+
+.perm-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.18rem 0.55rem;
+  border-radius: var(--radius-full);
+  font-size: 0.74rem;
+  font-weight: 500;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text-main);
+  border: 1px solid var(--glass-border);
+  white-space: nowrap;
+}
+
+.perm-pill-full {
+  background: rgba(99, 102, 241, 0.16);
+  color: #c7d2fe;
+  border-color: rgba(129, 140, 248, 0.35);
+  font-weight: 600;
+}
+
+.perm-pill-empty {
+  background: var(--color-danger-bg);
+  color: #fda4af;
+  border-color: rgba(244, 63, 94, 0.3);
+}
+
+.user-status-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.35rem;
+}
+
+.session-count-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.15rem 0.55rem;
+  border-radius: var(--radius-full);
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--glass-border);
+}
+
+.user-actions-group {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.inline-action-form {
+  display: inline;
+  margin: 0;
+}
+
+.user-actions-group .btn-subtle {
+  font-family: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.btn-subtle-warn {
+  background: var(--color-warning-bg);
+  color: #fcd34d;
+  border-color: rgba(245, 158, 11, 0.3);
+}
+
+.btn-subtle-warn:hover {
+  background: rgba(245, 158, 11, 0.24);
+  color: #fef3c7;
+}
+
+.btn-subtle-ok {
+  background: var(--color-success-bg);
+  color: #6ee7b7;
+  border-color: rgba(16, 185, 129, 0.3);
+}
+
+.btn-subtle-ok:hover {
+  background: rgba(16, 185, 129, 0.24);
+  color: #d1fae5;
+}
+
+.btn-subtle-danger {
+  background: var(--color-danger-bg);
+  color: #fda4af;
+  border-color: rgba(244, 63, 94, 0.3);
+}
+
+.btn-subtle-danger:hover {
+  background: rgba(244, 63, 94, 0.25);
+  color: #ffe4e6;
+}
+
+@media (max-width: 768px) {
+  .permission-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .user-permissions-section {
+    padding: 1rem;
+  }
+
+  .forbidden-card {
+    margin: 1.5rem auto;
+    padding: 2.25rem 1.5rem;
+  }
+
+  .user-actions-group {
+    justify-content: flex-start;
+  }
+}
+
+@media (max-width: 640px) {
+  .setup-card {
+    padding: 2rem 1.35rem;
+  }
+
+  .forbidden-card {
+    padding: 2rem 1.25rem;
+  }
+
+  .forbidden-actions {
+    width: 100%;
+    flex-direction: column;
+  }
+
+  .forbidden-actions .btn {
+    width: 100%;
+  }
+}

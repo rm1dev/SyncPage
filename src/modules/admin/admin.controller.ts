@@ -22,6 +22,14 @@ import { existsSync, mkdirSync } from 'fs';
 import { join } from 'path';
 import { AdminTokenGuard } from '../../common/guards/admin-token.guard';
 import {
+  AdminPermission,
+  getDefaultLandingPath,
+} from '../admin-auth/admin-permissions';
+import {
+  AllowAnyAdmin,
+  RequirePermissions,
+} from '../admin-auth/require-permissions.decorator';
+import {
   FailedWebhookFilter,
   FormEngineService,
   WebhookInvocationFilter,
@@ -196,41 +204,18 @@ export class AdminController {
     };
   }
 
-  @Get('login')
-  @Render('admin/login')
-  loginPage(@Query('error') error?: string) {
-    return {
-      layout: 'main',
-      title: 'ورود',
-      active: 'login',
-      error: error ? 'توکن نامعتبر است' : undefined,
-    };
-  }
-
-  @Post('login')
-  login(@Body('token') token: string, @Res() res: Response) {
-    const expected = process.env.ADMIN_TOKEN || 'change-me-admin-token';
-    if (!token || token !== expected) {
-      return res.redirect('/spadmin/login?error=1');
-    }
-    res.cookie('admin_token', token, {
-      httpOnly: true,
-      sameSite: 'lax',
-      maxAge: 7 * 24 * 3600 * 1000,
-    });
-    return res.redirect('/spadmin');
-  }
-
-  @Get('logout')
-  logout(@Res() res: Response) {
-    res.clearCookie('admin_token');
-    return res.redirect('/spadmin/login');
-  }
-
   @Get()
   @UseGuards(AdminTokenGuard)
-  @Render('admin/dashboard')
-  async dashboard(@Query('flash') flash?: string) {
+  @AllowAnyAdmin()
+  async dashboard(
+    @Req() req: Request,
+    @Res() res: Response,
+    @Query('flash') flash?: string,
+  ) {
+    if (req.adminUser?.role !== 'SUPER_ADMIN') {
+      return res.redirect(getDefaultLandingPath(req.adminUser));
+    }
+
     const [forms, nodes, formMetrics, masterUpdate, nodesVersion] =
       await Promise.all([
         this.forms.list(),
@@ -240,7 +225,7 @@ export class AdminController {
         this.versions.getNodesVersionStatus(),
       ]);
     const outdatedNodes = nodesVersion.nodes.filter((n) => n.outdated);
-    return {
+    return res.render('admin/dashboard', {
       layout: 'main',
       title: 'داشبورد',
       active: 'dashboard',
@@ -256,7 +241,7 @@ export class AdminController {
       formMetrics,
       nodeCount: nodes.length,
       onlineCount: nodes.filter((n) => n.status === 'ONLINE').length,
-    };
+    });
   }
 
   @Get('profiles')
@@ -1489,8 +1474,10 @@ export class AdminController {
 
   @Get('payments')
   @UseGuards(AdminTokenGuard)
+  @RequirePermissions(AdminPermission.PAYMENTS_VIEW)
   @Render('admin/payments')
   async paymentsPage(
+    @Req() req: Request,
     @Query('formId') formId?: string,
     @Query('productId') productId?: string,
     @Query('status') status?: PaymentStatus,
@@ -1499,6 +1486,7 @@ export class AdminController {
     @Query('page') pageValue?: string,
     @Query('pageSize') pageSizeValue?: string,
   ) {
+    const canViewLeadInfo = req.adminUser?.role === 'SUPER_ADMIN';
     const [forms, products] = await Promise.all([
       this.forms.list(),
       this.products.list(),
@@ -1577,9 +1565,10 @@ export class AdminController {
         nodeTitle: p.edgeNode ? p.edgeNode.title : 'سرور Master',
         createdAtFa,
         verifiedAtFa,
-        submissionPayload: p.submission?.payload
-          ? JSON.stringify(p.submission.payload, null, 2)
-          : null,
+        submissionPayload:
+          canViewLeadInfo && p.submission?.payload
+            ? JSON.stringify(p.submission.payload, null, 2)
+            : null,
         errorMessage: p.errorMessage,
       };
     });
@@ -1588,8 +1577,8 @@ export class AdminController {
       layout: 'main',
       title: 'پرداخت‌ها',
       active: 'payments',
-      forms,
-      products,
+      forms: forms.map((f) => ({ id: f.id, title: f.title, key: f.key })),
+      products: products.map((p) => ({ id: p.id, title: p.title })),
       formId,
       productId,
       status,
@@ -1620,6 +1609,7 @@ export class AdminController {
 
   @Get('payments/export/excel')
   @UseGuards(AdminTokenGuard)
+  @RequirePermissions(AdminPermission.PAYMENTS_EXPORT)
   async exportPaymentsExcel(
     @Query('formId') formId?: string,
     @Query('productId') productId?: string,
