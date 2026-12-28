@@ -1570,6 +1570,69 @@ export class AdminController {
     };
   }
 
+  private buildPaymentFilterChips(
+    queryParams: Record<string, string | undefined>,
+    forms: Array<{ id: string; title: string }>,
+    products: Array<{ id: string; title: string }>,
+    nodes: Array<{ id: string; title: string }>,
+  ): Array<{ label: string; value: string; removeUrl: string }> {
+    const formTitleById = new Map(forms.map((f) => [f.id, f.title]));
+    const productTitleById = new Map(products.map((p) => [p.id, p.title]));
+    const nodeTitleById = new Map(nodes.map((n) => [n.id, n.title]));
+    const statusLabelMap: Record<string, string> = {
+      COMPLETED: 'موفق',
+      PENDING: 'در انتظار',
+      FAILED: 'ناموفق',
+      REVERSED: 'ریورس شده',
+    };
+
+    const labels: Array<[string, string, (val: string) => string]> = [
+      ['name', 'نام', (v) => v],
+      ['mobile', 'موبایل', (v) => v],
+      ['paymentQuery', 'جستجو', (v) => v],
+      ['status', 'وضعیت', (v) => statusLabelMap[v] || v],
+      ['formId', 'فرم', (v) => formTitleById.get(v) || v],
+      ['productId', 'محصول', (v) => productTitleById.get(v) || v],
+      ['startDate', 'از تاریخ', (v) => v],
+      ['endDate', 'تا تاریخ', (v) => v],
+      ['invoiceNumber', 'فاکتور', (v) => `#${v.replace(/^#/, '')}`],
+      ['refId', 'RefID', (v) => v],
+      ['cardNumber', 'شماره کارت', (v) => v],
+      ['minAmount', 'حداقل مبلغ', (v) => `${v} تومان`],
+      ['maxAmount', 'حداکثر مبلغ', (v) => `${v} تومان`],
+      [
+        'edgeNodeId',
+        'نود مبدا',
+        (v) => (v === 'master' ? 'سرور Master' : nodeTitleById.get(v) || v),
+      ],
+    ];
+
+    const chips: Array<{ label: string; value: string; removeUrl: string }> =
+      [];
+    for (const [key, label, formatValue] of labels) {
+      const val = queryParams[key];
+      if (!val) continue;
+      const params = new URLSearchParams();
+      for (const [otherKey, otherVal] of Object.entries(queryParams)) {
+        if (otherKey !== key && otherVal) {
+          params.set(otherKey, otherVal);
+        }
+      }
+      const hasRemaining = [...params.keys()].length > 0;
+      if (hasRemaining) {
+        params.set('page', '1');
+      }
+      chips.push({
+        label,
+        value: formatValue(val),
+        removeUrl: hasRemaining
+          ? `/spadmin/payments?${params.toString()}`
+          : '/spadmin/payments',
+      });
+    }
+    return chips;
+  }
+
   @Get('payments')
   @UseGuards(AdminTokenGuard)
   @RequirePermissions(AdminPermission.PAYMENTS_VIEW)
@@ -1595,11 +1658,34 @@ export class AdminController {
     );
     const result = await this.payments.listPaginated(filter, page, pageSize);
 
+    const statusLabelMap: Record<PaymentStatus, string> = {
+      COMPLETED: 'موفق',
+      PENDING: 'در انتظار',
+      REVERSED: 'ریورس شده',
+      FAILED: 'ناموفق',
+    };
+    const statusClassMap: Record<PaymentStatus, string> = {
+      COMPLETED: 'is-completed',
+      PENDING: 'is-pending',
+      REVERSED: 'is-reversed',
+      FAILED: 'is-failed',
+    };
+
     const payments = result.items.map((p) => {
       const payer = extractPayerInfo(p.form, p.submission?.payload);
       const createdAtFa = formatPaymentJalaliDate(p.createdAt);
       const verifiedAtFa = formatPaymentJalaliDate(p.verifiedAt);
       const settledAtFa = formatPaymentJalaliDate(p.settledAt);
+      const [createdDatePart = createdAtFa, createdTimePart = ''] =
+        createdAtFa.split(' ');
+      const verifiedShort = verifiedAtFa
+        ? createdDatePart && verifiedAtFa.startsWith(`${createdDatePart} `)
+          ? verifiedAtFa.slice(createdDatePart.length + 1)
+          : verifiedAtFa
+        : '';
+      const payCode = p.payCode || null;
+      const payCodeShort =
+        payCode && payCode.length > 12 ? `${payCode.slice(0, 8)}…` : payCode;
 
       return {
         id: p.id,
@@ -1611,20 +1697,36 @@ export class AdminController {
         productTitle: p.product?.title || '—',
         productSku: p.product?.sku || null,
         quantity: p.quantity,
+        formattedQuantity: p.quantity.toLocaleString('fa-IR'),
         showQuantity: p.quantity > 1,
         amount: p.amount,
         formattedAmount: p.amount.toLocaleString('fa-IR'),
+        formattedUnitPrice:
+          p.unitPrice != null ? p.unitPrice.toLocaleString('fa-IR') : null,
+        formattedUnitSpecialPrice:
+          p.unitSpecialPrice != null
+            ? p.unitSpecialPrice.toLocaleString('fa-IR')
+            : null,
+        hasPricingBreakdown: Boolean(
+          p.unitPrice != null || p.unitSpecialPrice != null,
+        ),
         status: p.status,
+        statusLabel: statusLabelMap[p.status] || p.status,
+        statusClass: statusClassMap[p.status] || 'is-failed',
         isCompleted: p.status === 'COMPLETED',
         isPending: p.status === 'PENDING',
         isReversed: p.status === 'REVERSED',
         isFailed: p.status === 'FAILED',
         refId: p.refId,
-        payCode: p.payCode || null,
+        payCode,
+        payCodeShort,
         cardNumber: p.cardNumber,
         nodeTitle: p.edgeNode ? p.edgeNode.title : 'سرور Master',
         createdAtFa,
+        createdDatePart,
+        createdTimePart,
         verifiedAtFa,
+        verifiedShort,
         settledAtFa,
         showSettledAt: Boolean(settledAtFa && settledAtFa !== verifiedAtFa),
         submissionPayload:
@@ -1635,17 +1737,42 @@ export class AdminController {
       };
     });
 
+    const minimalForms = forms.map((f) => ({
+      id: f.id,
+      title: f.title,
+      key: f.key,
+    }));
+    const minimalProducts = products.map((p) => ({ id: p.id, title: p.title }));
+    const minimalNodes = nodes.map((n) => ({ id: n.id, title: n.title }));
+    const advancedFiltersCount = [
+      queryParams.invoiceNumber,
+      queryParams.refId,
+      queryParams.cardNumber,
+      queryParams.minAmount,
+      queryParams.maxAmount,
+      queryParams.edgeNodeId,
+    ].filter(Boolean).length;
+
     return {
       layout: 'main',
       title: 'پرداخت‌ها',
       active: 'payments',
-      forms: forms.map((f) => ({ id: f.id, title: f.title, key: f.key })),
-      products: products.map((p) => ({ id: p.id, title: p.title })),
-      nodes: nodes.map((n) => ({ id: n.id, title: n.title })),
+      forms: minimalForms,
+      products: minimalProducts,
+      nodes: minimalNodes,
       ...queryParams,
+      isStatusAll: !queryParams.status,
       hasActiveFilters,
       hasAdvancedPaymentFilters,
+      advancedFiltersCount,
+      activeFilterChips: this.buildPaymentFilterChips(
+        queryParams,
+        minimalForms,
+        minimalProducts,
+        minimalNodes,
+      ),
       payments,
+      displayedCountFa: payments.length.toLocaleString('fa-IR'),
       pagination: this.paginationView(
         '/spadmin/payments',
         queryParams,
@@ -1656,6 +1783,12 @@ export class AdminController {
         completedCount: result.stats.completedCount,
         pendingCount: result.stats.pendingCount,
         failedCount: result.stats.failedCount,
+        formattedTotalCount: result.pagination.total.toLocaleString('fa-IR'),
+        formattedCompletedCount:
+          result.stats.completedCount.toLocaleString('fa-IR'),
+        formattedPendingCount:
+          result.stats.pendingCount.toLocaleString('fa-IR'),
+        formattedFailedCount: result.stats.failedCount.toLocaleString('fa-IR'),
         formattedTotalAmount:
           result.stats.totalCompletedAmount.toLocaleString('fa-IR'),
       },

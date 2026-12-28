@@ -1,312 +1,614 @@
-<header class="page-header">
-  <div class="page-header-title">
-    <div style="display: flex; align-items: center; gap: 0.75rem;">
-      <button id="mobile-nav-toggle" class="mobile-nav-toggle" aria-label="Toggle Sidebar">
-        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+<div id="payments-page-root" class="pay-page">
+  <header class="page-header">
+    <div class="page-header-title">
+      <div style="display: flex; align-items: center; gap: 0.75rem;">
+        <button id="mobile-nav-toggle" class="mobile-nav-toggle" aria-label="Toggle Sidebar">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+        </button>
+        <h1>پرداخت‌ها</h1>
+      </div>
+      <span class="subtitle">مدیریت و جستجوی تراکنش‌های پی‌پینگ بر اساس نام، موبایل، اطلاعات پرداخت و تاریخ</span>
+    </div>
+
+    <div class="wh-header-actions">
+      <button type="button" id="pay-refresh-btn" class="btn btn-secondary">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
+        <span>بروزرسانی</span>
       </button>
-      <h1>پرداخت‌ها</h1>
+      {{#if can.paymentsExport}}
+      <button type="submit" form="payments-filter-form" formaction="/spadmin/payments/export/excel" class="btn btn-secondary wh-export-btn">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+        <span>خروجی اکسل</span>
+      </button>
+      {{/if}}
     </div>
-    <span class="subtitle">مشاهده و فیلتر پرداخت‌ها بر اساس نام، شماره موبایل، اطلاعات پرداخت و تاریخ</span>
-  </div>
-</header>
+  </header>
 
-{{!-- آمارهای خلاصه تراکنش‌ها --}}
-<div class="stats-grid" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 1rem; margin-bottom: 1.5rem;">
-  <div class="content-wrapper" style="margin-bottom: 0; padding: 1.25rem;">
-    <span style="font-size: 0.85rem; color: var(--text-muted); display: block; margin-bottom: 0.5rem;">کل تراکنش‌ها</span>
-    <strong style="font-size: 1.6rem; color: var(--text-main);">{{stats.totalCount}}</strong>
-  </div>
-  <div class="content-wrapper" style="margin-bottom: 0; padding: 1.25rem; border-right: 3px solid #10b981;">
-    <span style="font-size: 0.85rem; color: var(--text-muted); display: block; margin-bottom: 0.5rem;">پرداخت‌های موفق</span>
-    <strong style="font-size: 1.6rem; color: #10b981;">{{stats.completedCount}}</strong>
-    <span style="font-size: 0.8rem; color: var(--text-muted); display: block; margin-top: 0.25rem;">(جمع: {{stats.formattedTotalAmount}} تومان)</span>
-  </div>
-  <div class="content-wrapper" style="margin-bottom: 0; padding: 1.25rem; border-right: 3px solid #f59e0b;">
-    <span style="font-size: 0.85rem; color: var(--text-muted); display: block; margin-bottom: 0.5rem;">در انتظار پرداخت</span>
-    <strong style="font-size: 1.6rem; color: #f59e0b;">{{stats.pendingCount}}</strong>
-  </div>
-  <div class="content-wrapper" style="margin-bottom: 0; padding: 1.25rem; border-right: 3px solid #ef4444;">
-    <span style="font-size: 0.85rem; color: var(--text-muted); display: block; margin-bottom: 0.5rem;">ناموفق / ریورس</span>
-    <strong style="font-size: 1.6rem; color: #ef4444;">{{stats.failedCount}}</strong>
-  </div>
-</div>
-
-{{!-- فیلترها --}}
-<div class="content-wrapper" style="margin-bottom: 2rem;">
-  <form method="GET" action="/spadmin/payments" class="payments-filter-form">
-    <input type="hidden" name="page" value="1" />
-
-    <div class="payments-filter-grid">
-      <div class="form-group" style="margin-bottom: 0;">
-        <label class="form-label" for="name">نام پرداخت‌کننده:</label>
-        <input type="text" name="name" id="name" placeholder="مثلاً علی رضایی" value="{{name}}" class="form-control" />
+  {{!-- آمار خلاصه تراکنش‌ها --}}
+  <section class="pay-stats-grid" aria-label="آمار خلاصه پرداخت‌ها">
+    <div class="pay-stat-card pay-stat-total">
+      <div class="pay-stat-head">
+        <span class="pay-stat-label">کل تراکنش‌ها</span>
+        <span class="pay-stat-icon" aria-hidden="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="1" y="4" width="22" height="16" rx="2" ry="2"/><line x1="1" y1="10" x2="23" y2="10"/></svg>
+        </span>
       </div>
-
-      <div class="form-group" style="margin-bottom: 0;">
-        <label class="form-label" for="mobile">شماره موبایل:</label>
-        <input type="text" name="mobile" id="mobile" dir="ltr" inputmode="tel" placeholder="09123456789" value="{{mobile}}" class="form-control" />
-      </div>
-
-      <div class="form-group payments-filter-wide" style="margin-bottom: 0;">
-        <label class="form-label" for="paymentQuery">جستجو در اطلاعات پرداخت:</label>
-        <input type="text" name="paymentQuery" id="paymentQuery" placeholder="شماره فاکتور، کد پیگیری، شماره کارت، کد درگاه، SKU یا مبلغ..." value="{{paymentQuery}}" class="form-control" />
-      </div>
-
-      <div class="form-group" style="margin-bottom: 0;">
-        <label class="form-label" for="status">وضعیت پرداخت:</label>
-        <select name="status" id="status" class="form-control" data-tom-select-off>
-          <option value="">همه وضعیت‌ها</option>
-          <option value="COMPLETED" {{#if (eq status 'COMPLETED')}}selected{{/if}}>موفق (Completed)</option>
-          <option value="PENDING" {{#if (eq status 'PENDING')}}selected{{/if}}>در انتظار (Pending)</option>
-          <option value="FAILED" {{#if (eq status 'FAILED')}}selected{{/if}}>ناموفق (Failed)</option>
-          <option value="REVERSED" {{#if (eq status 'REVERSED')}}selected{{/if}}>برگشت خورده (Reversed)</option>
-        </select>
-      </div>
-
-      <div class="form-group" style="margin-bottom: 0;">
-        <label class="form-label" for="formId">فرم مربوطه:</label>
-        <select name="formId" id="formId" class="form-control">
-          <option value="">همه فرم‌ها</option>
-          {{#each forms}}
-            <option value="{{id}}" {{#if (eq id ../formId)}}selected{{/if}}>{{title}} ({{key}})</option>
-          {{/each}}
-        </select>
-      </div>
-
-      <div class="form-group" style="margin-bottom: 0;">
-        <label class="form-label" for="productId">محصول:</label>
-        <select name="productId" id="productId" class="form-control">
-          <option value="">همه محصولات</option>
-          {{#each products}}
-            <option value="{{id}}" {{#if (eq id ../productId)}}selected{{/if}}>{{title}}</option>
-          {{/each}}
-        </select>
-      </div>
-
-      <div class="form-group" style="margin-bottom: 0;">
-        <label class="form-label" for="startDate">از تاریخ:</label>
-        <input type="text" name="startDate" id="startDate" placeholder="1405/01/01" value="{{startDate}}" class="form-control" data-jalali-datepicker autocomplete="off" />
-      </div>
-
-      <div class="form-group" style="margin-bottom: 0;">
-        <label class="form-label" for="endDate">تا تاریخ:</label>
-        <input type="text" name="endDate" id="endDate" placeholder="1405/12/29" value="{{endDate}}" class="form-control" data-jalali-datepicker autocomplete="off" />
-      </div>
+      <strong class="pay-stat-value">{{stats.formattedTotalCount}}</strong>
+      <span class="pay-stat-meta">{{#if hasActiveFilters}}مطابق فیلترهای فعال{{else}}کل تراکنش‌های ثبت‌شده{{/if}}</span>
     </div>
 
-    <details class="payments-advanced-filters" {{#if hasAdvancedPaymentFilters}}open{{/if}}>
-      <summary class="payments-advanced-summary">فیلترهای دقیق اطلاعات پرداخت (فاکتور، مبلغ، کد پیگیری، شماره کارت و نود)</summary>
-      <div class="payments-filter-grid" style="margin-top: 1rem;">
-        <div class="form-group" style="margin-bottom: 0;">
-          <label class="form-label" for="invoiceNumber">شماره فاکتور:</label>
-          <input type="text" name="invoiceNumber" id="invoiceNumber" dir="ltr" placeholder="#105" value="{{invoiceNumber}}" class="form-control" />
+    <div class="pay-stat-card pay-stat-success">
+      <div class="pay-stat-head">
+        <span class="pay-stat-label">پرداخت‌های موفق</span>
+        <span class="pay-stat-icon" aria-hidden="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
+        </span>
+      </div>
+      <strong class="pay-stat-value">{{stats.formattedCompletedCount}}</strong>
+      <span class="pay-stat-revenue">جمع: {{stats.formattedTotalAmount}} تومان</span>
+    </div>
+
+    <div class="pay-stat-card pay-stat-pending">
+      <div class="pay-stat-head">
+        <span class="pay-stat-label">در انتظار پرداخت</span>
+        <span class="pay-stat-icon" aria-hidden="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+        </span>
+      </div>
+      <strong class="pay-stat-value">{{stats.formattedPendingCount}}</strong>
+      <span class="pay-stat-meta">در انتظار تکمیل در درگاه</span>
+    </div>
+
+    <div class="pay-stat-card pay-stat-failed">
+      <div class="pay-stat-head">
+        <span class="pay-stat-label">ناموفق / ریورس</span>
+        <span class="pay-stat-icon" aria-hidden="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/></svg>
+        </span>
+      </div>
+      <strong class="pay-stat-value">{{stats.formattedFailedCount}}</strong>
+      <span class="pay-stat-meta">ناموفق یا برگشت‌خورده</span>
+    </div>
+  </section>
+
+  {{!-- پنل یکپارچه فیلتر و جدول --}}
+  <div class="content-wrapper pay-panel">
+    <form id="payments-filter-form" method="GET" action="/spadmin/payments" class="pay-filter-form">
+      <input type="hidden" name="page" value="1" />
+      <input type="hidden" name="status" id="pay-status-input" value="{{status}}" />
+
+      {{!-- نوار بالا: تب وضعیت + فیلترهای دقیق + تعداد در صفحه --}}
+      <div class="pay-toolbar-top">
+        <div class="pay-status-tabs" role="group" aria-label="فیلتر سریع وضعیت پرداخت">
+          <button type="button" class="pay-tab-btn {{#if isStatusAll}}is-active{{/if}}" data-pay-status="">
+            <span>همه</span>
+          </button>
+          <button type="button" class="pay-tab-btn pay-tab-completed {{#if (eq status 'COMPLETED')}}is-active{{/if}}" data-pay-status="COMPLETED">
+            <span class="pay-tab-dot" aria-hidden="true"></span>
+            <span>موفق</span>
+          </button>
+          <button type="button" class="pay-tab-btn pay-tab-pending {{#if (eq status 'PENDING')}}is-active{{/if}}" data-pay-status="PENDING">
+            <span class="pay-tab-dot" aria-hidden="true"></span>
+            <span>در انتظار</span>
+          </button>
+          <button type="button" class="pay-tab-btn pay-tab-failed {{#if (eq status 'FAILED')}}is-active{{/if}}" data-pay-status="FAILED">
+            <span class="pay-tab-dot" aria-hidden="true"></span>
+            <span>ناموفق</span>
+          </button>
+          <button type="button" class="pay-tab-btn pay-tab-reversed {{#if (eq status 'REVERSED')}}is-active{{/if}}" data-pay-status="REVERSED">
+            <span class="pay-tab-dot" aria-hidden="true"></span>
+            <span>ریورس</span>
+          </button>
         </div>
 
-        <div class="form-group" style="margin-bottom: 0;">
-          <label class="form-label" for="refId">کد پیگیری درگاه (RefID):</label>
-          <input type="text" name="refId" id="refId" dir="ltr" placeholder="RefID" value="{{refId}}" class="form-control" />
-        </div>
+        <div class="pay-toolbar-right">
+          <button
+            type="button"
+            id="pay-advanced-toggle"
+            class="btn btn-secondary pay-advanced-btn {{#if hasAdvancedPaymentFilters}}is-open{{/if}}"
+            aria-expanded="{{#if hasAdvancedPaymentFilters}}true{{else}}false{{/if}}"
+            aria-controls="pay-advanced-panel"
+          >
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+            <span>فیلترهای دقیق</span>
+            {{#if advancedFiltersCount}}
+              <span class="pay-advanced-badge">{{advancedFiltersCount}}</span>
+            {{/if}}
+          </button>
 
-        <div class="form-group" style="margin-bottom: 0;">
-          <label class="form-label" for="cardNumber">شماره کارت:</label>
-          <input type="text" name="cardNumber" id="cardNumber" dir="ltr" placeholder="6037..." value="{{cardNumber}}" class="form-control" />
-        </div>
-
-        <div class="form-group" style="margin-bottom: 0;">
-          <label class="form-label" for="minAmount">حداقل مبلغ (تومان):</label>
-          <input type="text" name="minAmount" id="minAmount" dir="ltr" inputmode="numeric" placeholder="مثلاً 100000" value="{{minAmount}}" class="form-control" />
-        </div>
-
-        <div class="form-group" style="margin-bottom: 0;">
-          <label class="form-label" for="maxAmount">حداکثر مبلغ (تومان):</label>
-          <input type="text" name="maxAmount" id="maxAmount" dir="ltr" inputmode="numeric" placeholder="مثلاً 5000000" value="{{maxAmount}}" class="form-control" />
-        </div>
-
-        <div class="form-group" style="margin-bottom: 0;">
-          <label class="form-label" for="edgeNodeId">نود مبدا:</label>
-          <select name="edgeNodeId" id="edgeNodeId" class="form-control" data-tom-select-off>
-            <option value="">همه نودها</option>
-            <option value="master" {{#if (eq edgeNodeId 'master')}}selected{{/if}}>سرور Master</option>
-            {{#each nodes}}
-              <option value="{{id}}" {{#if (eq id ../edgeNodeId)}}selected{{/if}}>{{title}}</option>
-            {{/each}}
+          <select name="pageSize" id="pageSize" class="form-control pay-page-size-select" data-tom-select-off aria-label="تعداد در صفحه">
+            <option value="20" {{#if (eq pagination.pageSize 20)}}selected{{/if}}>۲۰ در صفحه</option>
+            <option value="50" {{#if (eq pagination.pageSize 50)}}selected{{/if}}>۵۰ در صفحه</option>
+            <option value="100" {{#if (eq pagination.pageSize 100)}}selected{{/if}}>۱۰۰ در صفحه</option>
           </select>
         </div>
       </div>
-    </details>
 
-    <div class="payments-filter-footer">
-      <div class="form-group" style="min-width: 130px; margin-bottom: 0;">
-        <label class="form-label" for="pageSize">تعداد در صفحه:</label>
-        <select name="pageSize" id="pageSize" class="form-control" data-tom-select-off>
-          <option value="20" {{#if (eq pagination.pageSize 20)}}selected{{/if}}>20</option>
-          <option value="50" {{#if (eq pagination.pageSize 50)}}selected{{/if}}>50</option>
-          <option value="100" {{#if (eq pagination.pageSize 100)}}selected{{/if}}>100</option>
-        </select>
+      {{!-- شبکه اصلی فیلترها (۲ ردیف مرتب) --}}
+      <div class="pay-filter-grid">
+        <div class="pay-field">
+          <label class="pay-label" for="name">نام پرداخت‌کننده</label>
+          <div class="pay-input-wrap">
+            <svg class="pay-input-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+            <input type="text" name="name" id="name" placeholder="مثلاً علی رضایی" value="{{name}}" class="form-control pay-input-with-icon" />
+          </div>
+        </div>
+
+        <div class="pay-field">
+          <label class="pay-label" for="mobile">شماره موبایل</label>
+          <div class="pay-input-wrap">
+            <svg class="pay-input-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/></svg>
+            <input type="text" name="mobile" id="mobile" dir="ltr" inputmode="tel" placeholder="09123456789" value="{{mobile}}" class="form-control pay-input-with-icon pay-input-ltr" />
+          </div>
+        </div>
+
+        <div class="pay-field pay-field-wide">
+          <label class="pay-label" for="paymentQuery">جستجو در اطلاعات پرداخت</label>
+          <div class="pay-input-wrap">
+            <svg class="pay-input-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+            <input type="text" name="paymentQuery" id="paymentQuery" placeholder="فاکتور، کد پیگیری، شماره کارت، کد درگاه، SKU یا مبلغ..." value="{{paymentQuery}}" class="form-control pay-input-with-icon" />
+          </div>
+        </div>
+
+        <div class="pay-field">
+          <label class="pay-label" for="formId">فرم مربوطه</label>
+          <select name="formId" id="formId" class="form-control">
+            <option value="">همه فرم‌ها</option>
+            {{#each forms}}
+              <option value="{{id}}" {{#if (eq id ../formId)}}selected{{/if}}>{{title}} ({{key}})</option>
+            {{/each}}
+          </select>
+        </div>
+
+        <div class="pay-field">
+          <label class="pay-label" for="productId">محصول</label>
+          <select name="productId" id="productId" class="form-control">
+            <option value="">همه محصولات</option>
+            {{#each products}}
+              <option value="{{id}}" {{#if (eq id ../productId)}}selected{{/if}}>{{title}}</option>
+            {{/each}}
+          </select>
+        </div>
+
+        <div class="pay-field">
+          <span class="pay-label">بازه تاریخ (شمسی)</span>
+          <div class="pay-date-range">
+            <input type="text" name="startDate" id="startDate" placeholder="از تاریخ" aria-label="از تاریخ" value="{{startDate}}" class="form-control" data-jalali-datepicker autocomplete="off" />
+            <span class="pay-date-sep" aria-hidden="true">—</span>
+            <input type="text" name="endDate" id="endDate" placeholder="تا تاریخ" aria-label="تا تاریخ" value="{{endDate}}" class="form-control" data-jalali-datepicker autocomplete="off" />
+          </div>
+        </div>
+
+        <div class="pay-field pay-submit-field">
+          <button type="submit" class="btn btn-primary pay-submit-btn">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>
+            <span>فیلتر و گزارش</span>
+          </button>
+        </div>
       </div>
 
-      <div class="payments-filter-actions">
-        <button type="submit" class="btn btn-primary" style="height: 40px;">
-          <span>فیلتر و گزارش</span>
-        </button>
-        {{#if hasActiveFilters}}
-        <a href="/spadmin/payments" class="btn btn-secondary" style="height: 40px;">
-          <span>پاک کردن فیلترها</span>
+      {{!-- کشوی فیلترهای دقیق اطلاعات پرداخت --}}
+      <div id="pay-advanced-panel" class="pay-advanced-panel" {{#unless hasAdvancedPaymentFilters}}hidden{{/unless}}>
+        <div class="pay-advanced-grid">
+          <div class="pay-field">
+            <label class="pay-label" for="invoiceNumber">شماره فاکتور</label>
+            <input type="text" name="invoiceNumber" id="invoiceNumber" dir="ltr" placeholder="#105" value="{{invoiceNumber}}" class="form-control pay-input-ltr" />
+          </div>
+
+          <div class="pay-field">
+            <label class="pay-label" for="refId">کد پیگیری درگاه (RefID)</label>
+            <input type="text" name="refId" id="refId" dir="ltr" placeholder="RefID" value="{{refId}}" class="form-control pay-input-ltr" />
+          </div>
+
+          <div class="pay-field">
+            <label class="pay-label" for="cardNumber">شماره کارت</label>
+            <input type="text" name="cardNumber" id="cardNumber" dir="ltr" placeholder="6037..." value="{{cardNumber}}" class="form-control pay-input-ltr" />
+          </div>
+
+          <div class="pay-field">
+            <label class="pay-label" for="minAmount">حداقل مبلغ (تومان)</label>
+            <input type="text" name="minAmount" id="minAmount" dir="ltr" inputmode="numeric" placeholder="مثلاً 100000" value="{{minAmount}}" class="form-control pay-input-ltr" />
+          </div>
+
+          <div class="pay-field">
+            <label class="pay-label" for="maxAmount">حداکثر مبلغ (تومان)</label>
+            <input type="text" name="maxAmount" id="maxAmount" dir="ltr" inputmode="numeric" placeholder="مثلاً 5000000" value="{{maxAmount}}" class="form-control pay-input-ltr" />
+          </div>
+
+          <div class="pay-field">
+            <label class="pay-label" for="edgeNodeId">نود مبدا</label>
+            <select name="edgeNodeId" id="edgeNodeId" class="form-control" data-tom-select-off>
+              <option value="">همه نودها</option>
+              <option value="master" {{#if (eq edgeNodeId 'master')}}selected{{/if}}>سرور Master</option>
+              {{#each nodes}}
+                <option value="{{id}}" {{#if (eq id ../edgeNodeId)}}selected{{/if}}>{{title}}</option>
+              {{/each}}
+            </select>
+          </div>
+        </div>
+      </div>
+    </form>
+
+    {{!-- چیپ‌های فیلتر فعال --}}
+    {{#if activeFilterChips.length}}
+    <div class="pay-chips-bar" aria-label="فیلترهای فعال">
+      {{#each activeFilterChips}}
+        <a href="{{removeUrl}}" class="pay-filter-chip" title="حذف این فیلتر">
+          <span>{{label}}: <strong>{{value}}</strong></span>
+          <span class="pay-chip-x" aria-hidden="true">×</span>
         </a>
-        {{/if}}
-        {{#if can.paymentsExport}}
-        <button type="submit" formaction="/spadmin/payments/export/excel" class="btn btn-secondary" style="height: 40px; display: inline-flex; align-items: center; gap: 0.4rem; background: #059669; border-color: #059669; color: white;">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-          <span>خروجی اکسل</span>
-        </button>
-        {{/if}}
-      </div>
+      {{/each}}
+      <a href="/spadmin/payments" class="pay-clear-all-link">پاک کردن همه</a>
     </div>
-  </form>
-</div>
+    {{/if}}
 
-{{!-- جدول تراکنش‌ها --}}
-<div class="content-wrapper">
-  <div class="section-header">
-    <span>لیست پرداخت‌ها</span>
-    <span class="status-pill">{{pagination.total}} تراکنش</span>
-  </div>
-  <div class="table-responsive">
-    <table class="data-table">
-      <thead>
-        <tr>
-          <th>فاکتور</th>
-          <th>نام پرداخت‌کننده</th>
-          <th>شماره موبایل</th>
-          <th>فرم</th>
-          <th>محصول</th>
-          <th>مبلغ (تومان)</th>
-          <th>وضعیت</th>
-          <th>کد پیگیری (RefID)</th>
-          <th>شماره کارت</th>
-          <th>نود مبدا</th>
-          <th>تاریخ ثبت / تایید</th>
-          {{#if can.paymentsLeadInfo}}
-          <th>اطلاعات لید</th>
-          {{/if}}
-        </tr>
-      </thead>
-      <tbody>
-        {{#each payments}}
-        <tr>
-          <td style="white-space: nowrap;">
-            <code dir="ltr" title="{{id}}">#{{invoiceNumber}}</code>
-          </td>
-          <td>
-            {{#if payerName}}
-              <span class="payment-payer-name">{{payerName}}</span>
-            {{else}}
-              <span style="color: var(--text-muted); font-size: 0.8rem;">—</span>
-            {{/if}}
-          </td>
-          <td style="white-space: nowrap;">
-            {{#if payerMobile}}
-              <code dir="ltr" class="payment-mobile-code">{{payerMobile}}</code>
-            {{else}}
-              <span style="color: var(--text-muted); font-size: 0.8rem;">—</span>
-            {{/if}}
-          </td>
-          <td style="font-weight: 600;">
-            {{formTitle}}
-            <div style="font-size: 0.75rem; color: var(--text-muted);">/{{formSlug}}</div>
-          </td>
-          <td>
-            <strong>{{productTitle}}</strong>
-            {{#if showQuantity}}
-              <span class="status-pill" style="margin-right: 0.35rem;">× {{quantity}}</span>
-            {{/if}}
-            {{#if productSku}}
-              <div style="font-size: 0.75rem; color: var(--text-muted); font-family: monospace;">SKU: {{productSku}}</div>
-            {{/if}}
-          </td>
-          <td style="white-space: nowrap;">
-            <strong style="color: var(--accent-primary); font-size: 1rem;">{{formattedAmount}}</strong>
-            <span style="font-size: 0.8rem; color: var(--text-muted); margin-right: 0.2rem;">تومان</span>
-          </td>
-          <td>
-            {{#if isCompleted}}
-              <span class="status-pill status-ok" style="font-size: 0.8rem; background: rgba(16, 185, 129, 0.15); color: #10b981; border: 1px solid rgba(16, 185, 129, 0.3);">موفق</span>
-            {{else if isPending}}
-              <span class="status-pill" style="font-size: 0.8rem; background: rgba(245, 158, 11, 0.15); color: #f59e0b; border: 1px solid rgba(245, 158, 11, 0.3);">در انتظار</span>
-            {{else if isReversed}}
-              <span class="status-pill status-err" style="font-size: 0.8rem; background: rgba(249, 115, 22, 0.15); color: #f97316; border: 1px solid rgba(249, 115, 22, 0.3);">ریورس شده</span>
-            {{else}}
-              <span class="status-pill status-err" style="font-size: 0.8rem; background: rgba(239, 68, 68, 0.15); color: #ef4444; border: 1px solid rgba(239, 68, 68, 0.3);">ناموفق</span>
-            {{/if}}
-            {{#if errorMessage}}
-              <div style="color: #ef4444; font-size: 0.75rem; margin-top: 0.25rem;">خطا: {{errorMessage}}</div>
-            {{/if}}
-          </td>
-          <td style="white-space: nowrap;">
-            {{#if refId}}
-              <code style="font-family: monospace; font-size: 0.9rem; font-weight: 600;">{{refId}}</code>
-            {{else}}
-              <span style="color: var(--text-muted); font-size: 0.8rem;">—</span>
-            {{/if}}
-            {{#if payCode}}
-              <div class="payment-sub-meta" dir="ltr">کد درگاه: {{payCode}}</div>
-            {{/if}}
-          </td>
-          <td style="white-space: nowrap;">
-            {{#if cardNumber}}
-              <span style="direction: ltr; display: inline-block; font-family: monospace; font-size: 0.85rem;">{{cardNumber}}</span>
-            {{else}}
-              <span style="color: var(--text-muted); font-size: 0.8rem;">—</span>
-            {{/if}}
-          </td>
-          <td>
-            <span class="status-pill" style="background: rgba(255,255,255,0.06); color: var(--text-main); font-size: 0.8rem;">{{nodeTitle}}</span>
-          </td>
-          <td style="white-space: nowrap; font-size: 0.85rem;">
-            <div>{{createdAtFa}}</div>
-            {{#if verifiedAtFa}}
-              <div style="font-size: 0.75rem; color: #10b981; margin-top: 0.2rem;">تایید: {{verifiedAtFa}}</div>
-            {{/if}}
-            {{#if showSettledAt}}
-              <div class="payment-sub-meta">تسویه: {{settledAtFa}}</div>
-            {{/if}}
-          </td>
-          {{#if ../can.paymentsLeadInfo}}
-          <td>
-            {{#if submissionPayload}}
-              <details style="cursor: pointer;">
-                <summary style="font-size: 0.8rem; color: var(--accent-primary);">مشاهده داده‌ها</summary>
-                <pre style="margin-top: 0.5rem; padding: 0.5rem; background: rgba(0,0,0,0.2); border-radius: 4px; font-size: 0.8rem; max-width: 320px; overflow-x: auto;">{{submissionPayload}}</pre>
-              </details>
-            {{else}}
-              <span style="color: var(--text-muted); font-size: 0.8rem;">—</span>
-            {{/if}}
-          </td>
-          {{/if}}
-        </tr>
+    {{!-- نوار بالای جدول --}}
+    <div class="pay-table-bar">
+      <div class="pay-table-title-wrap">
+        <span class="pay-table-title">لیست پرداخت‌ها</span>
+        <span class="status-pill">{{stats.formattedTotalCount}} تراکنش</span>
+      </div>
+      <span class="pay-table-hint">برای مشاهده جزئیات کامل هر تراکنش روی ردیف آن کلیک کنید</span>
+    </div>
+
+    {{!-- جدول ۷ ستونه + کشوی بازشونده جزئیات --}}
+    <div class="table-responsive pay-table-wrap">
+      <table class="data-table pay-table">
+        <thead>
+          <tr>
+            <th class="pay-col-payer">پرداخت‌کننده</th>
+            <th class="pay-col-order">سفارش</th>
+            <th class="pay-col-amount">مبلغ</th>
+            <th class="pay-col-status">وضعیت</th>
+            <th class="pay-col-gateway">اطلاعات درگاه</th>
+            <th class="pay-col-date">تاریخ</th>
+            <th class="pay-col-expand" aria-label="جزئیات">جزئیات</th>
+          </tr>
+        </thead>
+        <tbody>
+          {{#each payments}}
+          <tr class="pay-row" data-pay-row="{{id}}">
+            <td class="pay-cell-payer">
+              <div class="pay-cell-stack">
+                {{#if payerName}}
+                  <span class="pay-payer-name" title="{{payerName}}">{{payerName}}</span>
+                {{else}}
+                  <span class="pay-muted-text">ثبت نشده</span>
+                {{/if}}
+                {{#if payerMobile}}
+                  <div class="pay-inline-copy">
+                    <code dir="ltr" class="pay-mobile-code">{{payerMobile}}</code>
+                    <button type="button" class="pay-mini-copy-btn" data-pay-copy="{{payerMobile}}" title="کپی شماره موبایل" aria-label="کپی شماره موبایل">
+                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                    </button>
+                  </div>
+                {{else}}
+                  <span class="pay-muted-sub">—</span>
+                {{/if}}
+              </div>
+            </td>
+
+            <td class="pay-cell-order">
+              <div class="pay-cell-stack">
+                <div class="pay-order-line">
+                  <span class="pay-product-title" title="{{productTitle}}">{{productTitle}}</span>
+                  {{#if showQuantity}}
+                    <span class="pay-qty-badge" title="تعداد">×{{formattedQuantity}}</span>
+                  {{/if}}
+                  {{#if productSku}}
+                    <code dir="ltr" class="pay-sku-chip" title="کد محصول">{{productSku}}</code>
+                  {{/if}}
+                </div>
+                <span class="pay-form-sub" title="{{formTitle}} (/{{formSlug}})">{{formTitle}}</span>
+              </div>
+            </td>
+
+            <td class="pay-cell-amount">
+              <div class="pay-cell-stack">
+                <div class="pay-amount-line">
+                  <strong class="pay-amount-num">{{formattedAmount}}</strong>
+                  <span class="pay-amount-unit">تومان</span>
+                </div>
+                <code dir="ltr" class="pay-invoice-tag" title="شماره فاکتور">#{{invoiceNumber}}</code>
+              </div>
+            </td>
+
+            <td class="pay-cell-status">
+              <div class="pay-cell-stack">
+                <span class="pay-status-badge {{statusClass}}">
+                  <span class="pay-status-dot" aria-hidden="true"></span>
+                  <span>{{statusLabel}}</span>
+                </span>
+                {{#if errorMessage}}
+                  <span class="pay-error-hint" title="{{errorMessage}}">{{errorMessage}}</span>
+                {{/if}}
+              </div>
+            </td>
+
+            <td class="pay-cell-gateway">
+              <div class="pay-cell-stack">
+                {{#if refId}}
+                  <div class="pay-inline-copy">
+                    <code dir="ltr" class="pay-code-inline" title="کد پیگیری (RefID)">{{refId}}</code>
+                    <button type="button" class="pay-mini-copy-btn" data-pay-copy="{{refId}}" title="کپی RefID" aria-label="کپی کد پیگیری">
+                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                    </button>
+                  </div>
+                  {{#if cardNumber}}
+                    <code dir="ltr" class="pay-card-num">{{cardNumber}}</code>
+                  {{else if payCodeShort}}
+                    <code dir="ltr" class="pay-code-chip" title="{{payCode}}">{{payCodeShort}}</code>
+                  {{else}}
+                    <span class="pay-muted-sub">—</span>
+                  {{/if}}
+                {{else if payCodeShort}}
+                  <div class="pay-inline-copy">
+                    <code dir="ltr" class="pay-code-inline" title="{{payCode}}">{{payCodeShort}}</code>
+                    <button type="button" class="pay-mini-copy-btn" data-pay-copy="{{payCode}}" title="کپی کد درگاه (PayCode)" aria-label="کپی کد درگاه">
+                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                    </button>
+                  </div>
+                  {{#if cardNumber}}
+                    <code dir="ltr" class="pay-card-num">{{cardNumber}}</code>
+                  {{else}}
+                    <span class="pay-muted-sub">بدون RefID</span>
+                  {{/if}}
+                {{else}}
+                  <span class="pay-muted-text">—</span>
+                {{/if}}
+              </div>
+            </td>
+
+            <td class="pay-cell-date">
+              <div class="pay-cell-stack">
+                <div class="pay-date-main">
+                  <span>{{createdDatePart}}</span>
+                  {{#if createdTimePart}}
+                    <span class="pay-time-part">{{createdTimePart}}</span>
+                  {{/if}}
+                </div>
+                {{#if verifiedShort}}
+                  <span class="pay-verified-sub">تایید {{verifiedShort}}</span>
+                {{else}}
+                  <span class="pay-node-sub" title="{{nodeTitle}}">{{nodeTitle}}</span>
+                {{/if}}
+              </div>
+            </td>
+
+            <td class="wh-expand-cell pay-cell-expand">
+              <button
+                type="button"
+                class="wh-expand-btn pay-expand-btn"
+                data-pay-toggle="{{id}}"
+                aria-expanded="false"
+                aria-controls="pay-detail-{{id}}"
+                aria-label="نمایش جزئیات تراکنش #{{invoiceNumber}}"
+              >
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
+              </button>
+            </td>
+          </tr>
+
+          {{!-- کشوی جزئیات کامل تراکنش --}}
+          <tr id="pay-detail-{{id}}" class="wh-detail-row pay-detail-row" hidden>
+            <td colspan="7">
+              <div class="wh-inspector pay-inspector">
+                {{#if errorMessage}}
+                  <div class="wh-inspector-error">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+                    <span><strong>خطای تراکنش:</strong> {{errorMessage}}</span>
+                  </div>
+                {{/if}}
+
+                <div class="pay-inspector-grid">
+                  {{!-- پنل ۱: پرداخت‌کننده و سفارش --}}
+                  <section class="wh-pane">
+                    <div class="wh-pane-header">
+                      <span class="wh-pane-title">مشخصات پرداخت‌کننده و سفارش</span>
+                      <code dir="ltr" class="wh-pane-badge">#{{invoiceNumber}}</code>
+                    </div>
+                    <dl class="pay-kv-list">
+                      <div class="pay-kv-row">
+                        <dt class="pay-kv-label">نام پرداخت‌کننده</dt>
+                        <dd class="pay-kv-val">
+                          {{#if payerName}}
+                            <span>{{payerName}}</span>
+                            <button type="button" class="pay-mini-copy-btn" data-pay-copy="{{payerName}}" title="کپی نام" aria-label="کپی نام پرداخت‌کننده">
+                              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                            </button>
+                          {{else}}
+                            <span class="pay-muted-text">—</span>
+                          {{/if}}
+                        </dd>
+                      </div>
+                      <div class="pay-kv-row">
+                        <dt class="pay-kv-label">شماره موبایل</dt>
+                        <dd class="pay-kv-val">
+                          {{#if payerMobile}}
+                            <code dir="ltr" class="pay-kv-code">{{payerMobile}}</code>
+                            <button type="button" class="pay-mini-copy-btn" data-pay-copy="{{payerMobile}}" title="کپی موبایل" aria-label="کپی شماره موبایل">
+                              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                            </button>
+                          {{else}}
+                            <span class="pay-muted-text">—</span>
+                          {{/if}}
+                        </dd>
+                      </div>
+                      <div class="pay-kv-row">
+                        <dt class="pay-kv-label">فرم</dt>
+                        <dd class="pay-kv-val">
+                          <span>{{formTitle}}</span>
+                          {{#if formSlug}}
+                            <code dir="ltr" class="pay-kv-code">/{{formSlug}}</code>
+                          {{/if}}
+                        </dd>
+                      </div>
+                      <div class="pay-kv-row">
+                        <dt class="pay-kv-label">محصول</dt>
+                        <dd class="pay-kv-val">
+                          <span>{{productTitle}}</span>
+                          {{#if productSku}}
+                            <code dir="ltr" class="pay-sku-chip">SKU: {{productSku}}</code>
+                          {{/if}}
+                        </dd>
+                      </div>
+                      <div class="pay-kv-row">
+                        <dt class="pay-kv-label">تعداد</dt>
+                        <dd class="pay-kv-val"><strong>{{formattedQuantity}} عدد</strong></dd>
+                      </div>
+                      {{#if hasPricingBreakdown}}
+                        {{#if formattedUnitPrice}}
+                        <div class="pay-kv-row">
+                          <dt class="pay-kv-label">قیمت واحد</dt>
+                          <dd class="pay-kv-val">{{formattedUnitPrice}} تومان</dd>
+                        </div>
+                        {{/if}}
+                        {{#if formattedUnitSpecialPrice}}
+                        <div class="pay-kv-row">
+                          <dt class="pay-kv-label">قیمت ویژه واحد</dt>
+                          <dd class="pay-kv-val">{{formattedUnitSpecialPrice}} تومان</dd>
+                        </div>
+                        {{/if}}
+                      {{/if}}
+                      <div class="pay-kv-row">
+                        <dt class="pay-kv-label">مبلغ نهایی</dt>
+                        <dd class="pay-kv-val"><strong class="pay-amount-num">{{formattedAmount}} تومان</strong></dd>
+                      </div>
+                    </dl>
+                  </section>
+
+                  {{!-- پنل ۲: اطلاعات درگاه و زمان‌بندی --}}
+                  <section class="wh-pane">
+                    <div class="wh-pane-header">
+                      <span class="wh-pane-title">اطلاعات درگاه و زمان‌بندی</span>
+                      <span class="pay-status-badge {{statusClass}}">
+                        <span class="pay-status-dot" aria-hidden="true"></span>
+                        <span>{{statusLabel}}</span>
+                      </span>
+                    </div>
+                    <dl class="pay-kv-list">
+                      <div class="pay-kv-row">
+                        <dt class="pay-kv-label">کد پیگیری (RefID)</dt>
+                        <dd class="pay-kv-val">
+                          {{#if refId}}
+                            <code dir="ltr" class="pay-kv-code">{{refId}}</code>
+                            <button type="button" class="pay-mini-copy-btn" data-pay-copy="{{refId}}" title="کپی RefID" aria-label="کپی RefID">
+                              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                            </button>
+                          {{else}}
+                            <span class="pay-muted-text">—</span>
+                          {{/if}}
+                        </dd>
+                      </div>
+                      <div class="pay-kv-row">
+                        <dt class="pay-kv-label">کد درگاه (PayCode)</dt>
+                        <dd class="pay-kv-val">
+                          {{#if payCode}}
+                            <code dir="ltr" class="pay-kv-code">{{payCode}}</code>
+                            <button type="button" class="pay-mini-copy-btn" data-pay-copy="{{payCode}}" title="کپی PayCode" aria-label="کپی PayCode">
+                              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                            </button>
+                          {{else}}
+                            <span class="pay-muted-text">—</span>
+                          {{/if}}
+                        </dd>
+                      </div>
+                      <div class="pay-kv-row">
+                        <dt class="pay-kv-label">شماره کارت</dt>
+                        <dd class="pay-kv-val">
+                          {{#if cardNumber}}
+                            <code dir="ltr" class="pay-kv-code">{{cardNumber}}</code>
+                            <button type="button" class="pay-mini-copy-btn" data-pay-copy="{{cardNumber}}" title="کپی شماره کارت" aria-label="کپی شماره کارت">
+                              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                            </button>
+                          {{else}}
+                            <span class="pay-muted-text">—</span>
+                          {{/if}}
+                        </dd>
+                      </div>
+                      <div class="pay-kv-row">
+                        <dt class="pay-kv-label">شناسه پرداخت (ID)</dt>
+                        <dd class="pay-kv-val">
+                          <code dir="ltr" class="pay-kv-code">{{id}}</code>
+                          <button type="button" class="pay-mini-copy-btn" data-pay-copy="{{id}}" title="کپی شناسه پرداخت" aria-label="کپی شناسه پرداخت">
+                            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                          </button>
+                        </dd>
+                      </div>
+                      <div class="pay-kv-row">
+                        <dt class="pay-kv-label">نود مبدا</dt>
+                        <dd class="pay-kv-val"><span class="pay-node-pill">{{nodeTitle}}</span></dd>
+                      </div>
+                      <div class="pay-kv-row">
+                        <dt class="pay-kv-label">تاریخ ثبت</dt>
+                        <dd class="pay-kv-val"><span class="pay-tabular">{{createdAtFa}}</span></dd>
+                      </div>
+                      {{#if verifiedAtFa}}
+                      <div class="pay-kv-row">
+                        <dt class="pay-kv-label">تاریخ تایید</dt>
+                        <dd class="pay-kv-val"><span class="pay-tabular pay-verified-text">{{verifiedAtFa}}</span></dd>
+                      </div>
+                      {{/if}}
+                      {{#if settledAtFa}}
+                      <div class="pay-kv-row">
+                        <dt class="pay-kv-label">تاریخ تسویه</dt>
+                        <dd class="pay-kv-val"><span class="pay-tabular">{{settledAtFa}}</span></dd>
+                      </div>
+                      {{/if}}
+                    </dl>
+                  </section>
+                </div>
+
+                {{!-- پنل ۳: اطلاعات خام لید (فقط برای مدیر ارشد) --}}
+                {{#if ../can.paymentsLeadInfo}}
+                  {{#if submissionPayload}}
+                  <section class="wh-pane">
+                    <div class="wh-pane-header">
+                      <span class="wh-pane-title">اطلاعات کامل لید (Payload)</span>
+                      <button type="button" class="wh-copy-btn" data-pay-copy-target="#pay-payload-{{id}}">
+                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                        <span>کپی JSON</span>
+                      </button>
+                    </div>
+                    <div class="wh-pane-body">
+                      <pre id="pay-payload-{{id}}" class="wh-code-pre" dir="ltr">{{submissionPayload}}</pre>
+                    </div>
+                  </section>
+                  {{/if}}
+                {{/if}}
+              </div>
+            </td>
+          </tr>
+          {{else}}
+          <tr>
+            <td colspan="7" class="pay-empty-cell">
+              <div class="pay-empty-state">
+                <p>هیچ پرداختی با شرایط انتخابی ثبت نشده است.</p>
+                {{#if hasActiveFilters}}
+                  <a href="/spadmin/payments" class="btn btn-secondary">پاک کردن فیلترها</a>
+                {{/if}}
+              </div>
+            </td>
+          </tr>
+          {{/each}}
+        </tbody>
+      </table>
+    </div>
+
+    {{#if pagination.total}}
+      <nav class="admin-pagination" aria-label="صفحه‌بندی پرداخت‌ها">
+        {{#if pagination.hasPrevious}}
+          <a class="btn btn-secondary" href="{{pagination.previousUrl}}">صفحه قبل</a>
         {{else}}
-        <tr>
-          <td colspan="{{#if can.paymentsLeadInfo}}12{{else}}11{{/if}}" style="text-align: center; color: var(--text-muted); padding: 2rem;">
-            هیچ پرداختی با شرایط انتخابی ثبت نشده است.
-          </td>
-        </tr>
-        {{/each}}
-      </tbody>
-    </table>
+          <span class="btn btn-secondary admin-pagination-disabled">صفحه قبل</span>
+        {{/if}}
+        <span>صفحه {{pagination.page}} از {{pagination.totalPages}} — نمایش {{displayedCountFa}} از {{stats.formattedTotalCount}}</span>
+        {{#if pagination.hasNext}}
+          <a class="btn btn-secondary" href="{{pagination.nextUrl}}">صفحه بعد</a>
+        {{else}}
+          <span class="btn btn-secondary admin-pagination-disabled">صفحه بعد</span>
+        {{/if}}
+      </nav>
+    {{/if}}
   </div>
-  {{#if pagination.total}}
-    <nav class="admin-pagination" aria-label="صفحه‌بندی پرداخت‌ها">
-      {{#if pagination.hasPrevious}}
-        <a class="btn btn-secondary" href="{{pagination.previousUrl}}">صفحه قبل</a>
-      {{else}}
-        <span class="btn btn-secondary admin-pagination-disabled">صفحه قبل</span>
-      {{/if}}
-      <span>صفحه {{pagination.page}} از {{pagination.totalPages}}</span>
-      {{#if pagination.hasNext}}
-        <a class="btn btn-secondary" href="{{pagination.nextUrl}}">صفحه بعد</a>
-      {{else}}
-        <span class="btn btn-secondary admin-pagination-disabled">صفحه بعد</span>
-      {{/if}}
-    </nav>
-  {{/if}}
 </div>

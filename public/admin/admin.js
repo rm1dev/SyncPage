@@ -6007,3 +6007,131 @@ function initAuthAndUsersUi() {
 }
 
 document.addEventListener('DOMContentLoaded', initAuthAndUsersUi);
+
+// =====================================================================
+//  Payments Page Redesign UI Interactions (/spadmin/payments)
+// =====================================================================
+function initPaymentsPage() {
+  const root = document.getElementById('payments-page-root');
+  if (!root) return;
+
+  const form = /** @type {HTMLFormElement | null} */ (
+    document.getElementById('payments-filter-form')
+  );
+  const statusInput = /** @type {HTMLInputElement | null} */ (
+    document.getElementById('pay-status-input')
+  );
+  const pageSizeSelect = /** @type {HTMLSelectElement | null} */ (
+    document.getElementById('pageSize')
+  );
+  const advancedToggle = document.getElementById('pay-advanced-toggle');
+  const advancedPanel = document.getElementById('pay-advanced-panel');
+  const refreshBtn = document.getElementById('pay-refresh-btn');
+
+  // 1. Segmented status filter tabs
+  root.querySelectorAll('[data-pay-status]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (!form || !statusInput) return;
+      statusInput.value = btn.getAttribute('data-pay-status') || '';
+      const pageInput = /** @type {HTMLInputElement | null} */ (
+        form.querySelector('input[name="page"]')
+      );
+      if (pageInput) pageInput.value = '1';
+      form.submit();
+    });
+  });
+
+  // 2. Advanced payment filters drawer toggle
+  if (advancedToggle && advancedPanel) {
+    advancedToggle.addEventListener('click', () => {
+      const willOpen = advancedPanel.hidden;
+      advancedPanel.hidden = !willOpen;
+      advancedToggle.classList.toggle('is-open', willOpen);
+      advancedToggle.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+    });
+  }
+
+  // 3. Refresh button
+  if (refreshBtn) {
+    refreshBtn.addEventListener('click', () => {
+      window.location.reload();
+    });
+  }
+
+  // 4. Page size auto-submit
+  if (pageSizeSelect && form) {
+    pageSizeSelect.addEventListener('change', () => {
+      const pageInput = /** @type {HTMLInputElement | null} */ (
+        form.querySelector('input[name="page"]')
+      );
+      if (pageInput) pageInput.value = '1';
+      form.submit();
+    });
+  }
+
+  // 5. Expand/collapse payment inspector rows
+  const toggleRow = (id) => {
+    if (!id) return;
+    const row = root.querySelector(`[data-pay-row="${CSS.escape(id)}"]`);
+    const detail = document.getElementById(`pay-detail-${id}`);
+    const toggleBtn = root.querySelector(`[data-pay-toggle="${CSS.escape(id)}"]`);
+    if (!row || !detail) return;
+    const willExpand = detail.hidden;
+    detail.hidden = !willExpand;
+    row.classList.toggle('is-expanded', willExpand);
+    if (toggleBtn) {
+      toggleBtn.setAttribute('aria-expanded', willExpand ? 'true' : 'false');
+    }
+  };
+
+  root.querySelectorAll('.pay-row').forEach((row) => {
+    row.addEventListener('click', (event) => {
+      const target = /** @type {HTMLElement | null} */ (event.target);
+      if (
+        target &&
+        target.closest('a, button, input, select, textarea, summary')
+      ) {
+        return;
+      }
+      const selection = window.getSelection();
+      if (selection && selection.toString().trim().length > 0) return;
+      toggleRow(row.getAttribute('data-pay-row'));
+    });
+  });
+
+  root.querySelectorAll('[data-pay-toggle]').forEach((btn) => {
+    btn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      toggleRow(btn.getAttribute('data-pay-toggle'));
+    });
+  });
+
+  // 6. One-click copy helpers
+  const copyText = async (text) => {
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast('کپی شد.', 'success');
+    } catch {
+      showToast('کپی نشد — دستی انتخاب کنید.', 'danger');
+    }
+  };
+
+  root.querySelectorAll('[data-pay-copy]').forEach((btn) => {
+    btn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      void copyText(btn.getAttribute('data-pay-copy') || '');
+    });
+  });
+
+  root.querySelectorAll('[data-pay-copy-target]').forEach((btn) => {
+    btn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      const selector = btn.getAttribute('data-pay-copy-target');
+      const el = selector ? document.querySelector(selector) : null;
+      void copyText(el?.textContent?.trim() || '');
+    });
+  });
+}
+
+document.addEventListener('DOMContentLoaded', initPaymentsPage);
