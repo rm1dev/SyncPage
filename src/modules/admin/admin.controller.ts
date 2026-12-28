@@ -63,7 +63,12 @@ import { IntegrationProfileService } from '../form-engine/integration-profile.se
 import { OutboxService } from '../sync/outbox.service';
 import { CategoryService } from '../categories/category.service';
 import { ProductService } from '../payments/product.service';
-import { PaymentService } from '../payments/payment.service';
+import { PaymentFilter, PaymentService } from '../payments/payment.service';
+import {
+  extractPayerInfo,
+  formatPaymentJalaliDate,
+  parseJalaliDateBoundary,
+} from '../payments/payment-payer.util';
 import { PaypingService } from '../payments/payping.service';
 import { GeoService } from '../geo/geo.service';
 import { PaymentStatus } from '@prisma/client';
@@ -1472,81 +1477,135 @@ export class AdminController {
     }
   }
 
+  private parsePaymentQuery(query: Record<string, string | undefined>) {
+    const clean = (value?: string) =>
+      typeof value === 'string' && value.trim() ? value.trim() : undefined;
+
+    const name = clean(query.name);
+    const mobile = clean(query.mobile);
+    const paymentQuery = clean(query.paymentQuery);
+    const formId = clean(query.formId);
+    const productId = clean(query.productId);
+    const rawStatus = clean(query.status);
+    const status =
+      rawStatus &&
+      (Object.values(PaymentStatus) as string[]).includes(rawStatus)
+        ? (rawStatus as PaymentStatus)
+        : undefined;
+    const startDate = clean(query.startDate);
+    const endDate = clean(query.endDate);
+    const invoiceNumber = clean(query.invoiceNumber);
+    const refId = clean(query.refId);
+    const cardNumber = clean(query.cardNumber);
+    const minAmount = clean(query.minAmount);
+    const maxAmount = clean(query.maxAmount);
+    const edgeNodeId = clean(query.edgeNodeId);
+
+    const startBoundary = parseJalaliDateBoundary(startDate, 'start');
+    const endBoundary = parseJalaliDateBoundary(endDate, 'end');
+    const invalidDateFilter = Boolean(
+      startBoundary.invalid || endBoundary.invalid,
+    );
+
+    const filter: PaymentFilter = {
+      formId,
+      productId,
+      edgeNodeId,
+      status,
+      fromDate: startBoundary.date,
+      toDate: endBoundary.date,
+      invalidDateFilter,
+      payerName: name,
+      payerMobile: mobile,
+      paymentQuery,
+      invoiceNumber,
+      refId,
+      cardNumber,
+      minAmount,
+      maxAmount,
+    };
+
+    const queryParams: Record<string, string | undefined> = {
+      name,
+      mobile,
+      paymentQuery,
+      formId,
+      productId,
+      status,
+      startDate,
+      endDate,
+      invoiceNumber,
+      refId,
+      cardNumber,
+      minAmount,
+      maxAmount,
+      edgeNodeId,
+    };
+
+    const hasAdvancedPaymentFilters = Boolean(
+      invoiceNumber ||
+      refId ||
+      cardNumber ||
+      minAmount ||
+      maxAmount ||
+      edgeNodeId,
+    );
+    const hasActiveFilters = Boolean(
+      name ||
+      mobile ||
+      paymentQuery ||
+      formId ||
+      productId ||
+      status ||
+      startDate ||
+      endDate ||
+      hasAdvancedPaymentFilters,
+    );
+
+    return {
+      filter,
+      queryParams,
+      hasActiveFilters,
+      hasAdvancedPaymentFilters,
+    };
+  }
+
   @Get('payments')
   @UseGuards(AdminTokenGuard)
   @RequirePermissions(AdminPermission.PAYMENTS_VIEW)
   @Render('admin/payments')
   async paymentsPage(
     @Req() req: Request,
-    @Query('formId') formId?: string,
-    @Query('productId') productId?: string,
-    @Query('status') status?: PaymentStatus,
-    @Query('startDate') startDate?: string,
-    @Query('endDate') endDate?: string,
-    @Query('page') pageValue?: string,
-    @Query('pageSize') pageSizeValue?: string,
+    @Query() query: Record<string, string | undefined>,
   ) {
     const canViewLeadInfo = req.adminUser?.role === 'SUPER_ADMIN';
-    const [forms, products] = await Promise.all([
+    const [forms, products, nodes] = await Promise.all([
       this.forms.list(),
       this.products.list(),
+      this.nodes.list(),
     ]);
 
-    let fromDate: Date | undefined;
-    let toDate: Date | undefined;
+    const { filter, queryParams, hasActiveFilters, hasAdvancedPaymentFilters } =
+      this.parsePaymentQuery(query);
 
-    if (startDate) {
-      const [jy, jm, jd] = startDate.split('/').map(Number);
-      if (jy && jm && jd) {
-        const g = (Date as any).jalaliToGregorian(jy, jm, jd);
-        fromDate = new Date(g.year, g.month - 1, g.date, 0, 0, 0, 0);
-      }
-    }
-
-    if (endDate) {
-      const [jy, jm, jd] = endDate.split('/').map(Number);
-      if (jy && jm && jd) {
-        const g = (Date as any).jalaliToGregorian(jy, jm, jd);
-        toDate = new Date(g.year, g.month - 1, g.date, 23, 59, 59, 999);
-      }
-    }
-
-    const page = Math.max(1, Number.parseInt(pageValue || '1', 10) || 1);
+    const page = Math.max(1, Number.parseInt(query.page || '1', 10) || 1);
     const pageSize = Math.min(
       100,
-      Math.max(10, Number.parseInt(pageSizeValue || '20', 10) || 20),
+      Math.max(10, Number.parseInt(query.pageSize || '20', 10) || 20),
     );
-    const result = await this.payments.listPaginated(
-      {
-        formId: formId || undefined,
-        productId: productId || undefined,
-        status: status || undefined,
-        fromDate,
-        toDate,
-      },
-      page,
-      pageSize,
-    );
+    const result = await this.payments.listPaginated(filter, page, pageSize);
 
     const payments = result.items.map((p) => {
-      const cd = new Date(p.createdAt);
-      const cj = (cd as any).jalali;
-      const createdAtFa = cj
-        ? `${cj.year}/${String(cj.month).padStart(2, '0')}/${String(cj.date).padStart(2, '0')} ${String(cd.getHours()).padStart(2, '0')}:${String(cd.getMinutes()).padStart(2, '0')}`
-        : cd.toLocaleString('fa-IR');
-
-      let verifiedAtFa = '';
-      if (p.verifiedAt) {
-        const vd = new Date(p.verifiedAt);
-        const vj = (vd as any).jalali;
-        verifiedAtFa = vj
-          ? `${vj.year}/${String(vj.month).padStart(2, '0')}/${String(vj.date).padStart(2, '0')} ${String(vd.getHours()).padStart(2, '0')}:${String(vd.getMinutes()).padStart(2, '0')}`
-          : vd.toLocaleString('fa-IR');
-      }
+      const payer = extractPayerInfo(p.form, p.submission?.payload);
+      const createdAtFa = formatPaymentJalaliDate(p.createdAt);
+      const verifiedAtFa = formatPaymentJalaliDate(p.verifiedAt);
+      const settledAtFa = formatPaymentJalaliDate(p.settledAt);
 
       return {
         id: p.id,
         invoiceNumber: p.invoiceNumber,
+        payerName: payer.name,
+        payerMobile: payer.mobile,
         formTitle: p.form?.title || '—',
         formSlug: p.form?.slug || '',
         productTitle: p.product?.title || '—',
@@ -1561,10 +1620,13 @@ export class AdminController {
         isReversed: p.status === 'REVERSED',
         isFailed: p.status === 'FAILED',
         refId: p.refId,
+        payCode: p.payCode || null,
         cardNumber: p.cardNumber,
         nodeTitle: p.edgeNode ? p.edgeNode.title : 'سرور Master',
         createdAtFa,
         verifiedAtFa,
+        settledAtFa,
+        showSettledAt: Boolean(settledAtFa && settledAtFa !== verifiedAtFa),
         submissionPayload:
           canViewLeadInfo && p.submission?.payload
             ? JSON.stringify(p.submission.payload, null, 2)
@@ -1579,21 +1641,14 @@ export class AdminController {
       active: 'payments',
       forms: forms.map((f) => ({ id: f.id, title: f.title, key: f.key })),
       products: products.map((p) => ({ id: p.id, title: p.title })),
-      formId,
-      productId,
-      status,
-      startDate,
-      endDate,
+      nodes: nodes.map((n) => ({ id: n.id, title: n.title })),
+      ...queryParams,
+      hasActiveFilters,
+      hasAdvancedPaymentFilters,
       payments,
       pagination: this.paginationView(
         '/spadmin/payments',
-        {
-          formId,
-          productId,
-          status,
-          startDate,
-          endDate,
-        },
+        queryParams,
         result.pagination,
       ),
       stats: {
@@ -1611,39 +1666,11 @@ export class AdminController {
   @UseGuards(AdminTokenGuard)
   @RequirePermissions(AdminPermission.PAYMENTS_EXPORT)
   async exportPaymentsExcel(
-    @Query('formId') formId?: string,
-    @Query('productId') productId?: string,
-    @Query('status') status?: PaymentStatus,
-    @Query('startDate') startDate?: string,
-    @Query('endDate') endDate?: string,
+    @Query() query: Record<string, string | undefined>,
     @Res() res?: Response,
   ) {
-    let fromDate: Date | undefined;
-    let toDate: Date | undefined;
-
-    if (startDate) {
-      const [jy, jm, jd] = startDate.split('/').map(Number);
-      if (jy && jm && jd) {
-        const g = (Date as any).jalaliToGregorian(jy, jm, jd);
-        fromDate = new Date(g.year, g.month - 1, g.date, 0, 0, 0, 0);
-      }
-    }
-
-    if (endDate) {
-      const [jy, jm, jd] = endDate.split('/').map(Number);
-      if (jy && jm && jd) {
-        const g = (Date as any).jalaliToGregorian(jy, jm, jd);
-        toDate = new Date(g.year, g.month - 1, g.date, 23, 59, 59, 999);
-      }
-    }
-
-    const rawPayments = await this.payments.list({
-      formId: formId || undefined,
-      productId: productId || undefined,
-      status: status || undefined,
-      fromDate,
-      toDate,
-    });
+    const { filter } = this.parsePaymentQuery(query);
+    const rawPayments = await this.payments.list(filter);
 
     const buffer = await this.payments.exportExcel(rawPayments);
 

@@ -6,7 +6,7 @@
       </button>
       <h1>پرداخت‌ها</h1>
     </div>
-    <span class="subtitle">مشاهده سوابق و وضعیت تراکنش‌های درگاه پرداخت پی‌پینگ</span>
+    <span class="subtitle">مشاهده و فیلتر پرداخت‌ها بر اساس نام، شماره موبایل، اطلاعات پرداخت و تاریخ</span>
   </div>
 </header>
 
@@ -33,68 +33,134 @@
 
 {{!-- فیلترها --}}
 <div class="content-wrapper" style="margin-bottom: 2rem;">
-  <form method="GET" action="/spadmin/payments" style="display: flex; flex-wrap: wrap; gap: 1rem; align-items: flex-end;">
+  <form method="GET" action="/spadmin/payments" class="payments-filter-form">
     <input type="hidden" name="page" value="1" />
-    <div class="form-group" style="flex: 1; min-width: 200px; margin-bottom: 0;">
-      <label for="formId">فرم مربوطه:</label>
-      <select name="formId" id="formId" class="form-control">
-        <option value="">همه فرم‌ها</option>
-        {{#each forms}}
-          <option value="{{id}}" {{#if (eq id ../formId)}}selected{{/if}}>{{title}} ({{key}})</option>
-        {{/each}}
-      </select>
+
+    <div class="payments-filter-grid">
+      <div class="form-group" style="margin-bottom: 0;">
+        <label class="form-label" for="name">نام پرداخت‌کننده:</label>
+        <input type="text" name="name" id="name" placeholder="مثلاً علی رضایی" value="{{name}}" class="form-control" />
+      </div>
+
+      <div class="form-group" style="margin-bottom: 0;">
+        <label class="form-label" for="mobile">شماره موبایل:</label>
+        <input type="text" name="mobile" id="mobile" dir="ltr" inputmode="tel" placeholder="09123456789" value="{{mobile}}" class="form-control" />
+      </div>
+
+      <div class="form-group payments-filter-wide" style="margin-bottom: 0;">
+        <label class="form-label" for="paymentQuery">جستجو در اطلاعات پرداخت:</label>
+        <input type="text" name="paymentQuery" id="paymentQuery" placeholder="شماره فاکتور، کد پیگیری، شماره کارت، کد درگاه، SKU یا مبلغ..." value="{{paymentQuery}}" class="form-control" />
+      </div>
+
+      <div class="form-group" style="margin-bottom: 0;">
+        <label class="form-label" for="status">وضعیت پرداخت:</label>
+        <select name="status" id="status" class="form-control" data-tom-select-off>
+          <option value="">همه وضعیت‌ها</option>
+          <option value="COMPLETED" {{#if (eq status 'COMPLETED')}}selected{{/if}}>موفق (Completed)</option>
+          <option value="PENDING" {{#if (eq status 'PENDING')}}selected{{/if}}>در انتظار (Pending)</option>
+          <option value="FAILED" {{#if (eq status 'FAILED')}}selected{{/if}}>ناموفق (Failed)</option>
+          <option value="REVERSED" {{#if (eq status 'REVERSED')}}selected{{/if}}>برگشت خورده (Reversed)</option>
+        </select>
+      </div>
+
+      <div class="form-group" style="margin-bottom: 0;">
+        <label class="form-label" for="formId">فرم مربوطه:</label>
+        <select name="formId" id="formId" class="form-control">
+          <option value="">همه فرم‌ها</option>
+          {{#each forms}}
+            <option value="{{id}}" {{#if (eq id ../formId)}}selected{{/if}}>{{title}} ({{key}})</option>
+          {{/each}}
+        </select>
+      </div>
+
+      <div class="form-group" style="margin-bottom: 0;">
+        <label class="form-label" for="productId">محصول:</label>
+        <select name="productId" id="productId" class="form-control">
+          <option value="">همه محصولات</option>
+          {{#each products}}
+            <option value="{{id}}" {{#if (eq id ../productId)}}selected{{/if}}>{{title}}</option>
+          {{/each}}
+        </select>
+      </div>
+
+      <div class="form-group" style="margin-bottom: 0;">
+        <label class="form-label" for="startDate">از تاریخ:</label>
+        <input type="text" name="startDate" id="startDate" placeholder="1405/01/01" value="{{startDate}}" class="form-control" data-jalali-datepicker autocomplete="off" />
+      </div>
+
+      <div class="form-group" style="margin-bottom: 0;">
+        <label class="form-label" for="endDate">تا تاریخ:</label>
+        <input type="text" name="endDate" id="endDate" placeholder="1405/12/29" value="{{endDate}}" class="form-control" data-jalali-datepicker autocomplete="off" />
+      </div>
     </div>
 
-    <div class="form-group" style="flex: 1; min-width: 180px; margin-bottom: 0;">
-      <label for="productId">محصول:</label>
-      <select name="productId" id="productId" class="form-control">
-        <option value="">همه محصولات</option>
-        {{#each products}}
-          <option value="{{id}}" {{#if (eq id ../productId)}}selected{{/if}}>{{title}}</option>
-        {{/each}}
-      </select>
-    </div>
+    <details class="payments-advanced-filters" {{#if hasAdvancedPaymentFilters}}open{{/if}}>
+      <summary class="payments-advanced-summary">فیلترهای دقیق اطلاعات پرداخت (فاکتور، مبلغ، کد پیگیری، شماره کارت و نود)</summary>
+      <div class="payments-filter-grid" style="margin-top: 1rem;">
+        <div class="form-group" style="margin-bottom: 0;">
+          <label class="form-label" for="invoiceNumber">شماره فاکتور:</label>
+          <input type="text" name="invoiceNumber" id="invoiceNumber" dir="ltr" placeholder="#105" value="{{invoiceNumber}}" class="form-control" />
+        </div>
 
-    <div class="form-group" style="flex: 1; min-width: 150px; margin-bottom: 0;">
-      <label for="status">وضعیت پرداخت:</label>
-      <select name="status" id="status" class="form-control">
-        <option value="">همه وضعیت‌ها</option>
-        <option value="COMPLETED" {{#if (eq status 'COMPLETED')}}selected{{/if}}>موفق (Completed)</option>
-        <option value="PENDING" {{#if (eq status 'PENDING')}}selected{{/if}}>در انتظار (Pending)</option>
-        <option value="FAILED" {{#if (eq status 'FAILED')}}selected{{/if}}>ناموفق (Failed)</option>
-        <option value="REVERSED" {{#if (eq status 'REVERSED')}}selected{{/if}}>برگشت خورده (Reversed)</option>
-      </select>
-    </div>
+        <div class="form-group" style="margin-bottom: 0;">
+          <label class="form-label" for="refId">کد پیگیری درگاه (RefID):</label>
+          <input type="text" name="refId" id="refId" dir="ltr" placeholder="RefID" value="{{refId}}" class="form-control" />
+        </div>
 
-    <div class="form-group" style="flex: 1; min-width: 130px; margin-bottom: 0;">
-      <label for="startDate">از تاریخ:</label>
-      <input type="text" name="startDate" id="startDate" placeholder="1403/01/01" value="{{startDate}}" class="form-control" data-jalali-datepicker />
-    </div>
+        <div class="form-group" style="margin-bottom: 0;">
+          <label class="form-label" for="cardNumber">شماره کارت:</label>
+          <input type="text" name="cardNumber" id="cardNumber" dir="ltr" placeholder="6037..." value="{{cardNumber}}" class="form-control" />
+        </div>
 
-    <div class="form-group" style="flex: 1; min-width: 130px; margin-bottom: 0;">
-      <label for="endDate">تا تاریخ:</label>
-      <input type="text" name="endDate" id="endDate" placeholder="1403/12/29" value="{{endDate}}" class="form-control" data-jalali-datepicker />
-    </div>
+        <div class="form-group" style="margin-bottom: 0;">
+          <label class="form-label" for="minAmount">حداقل مبلغ (تومان):</label>
+          <input type="text" name="minAmount" id="minAmount" dir="ltr" inputmode="numeric" placeholder="مثلاً 100000" value="{{minAmount}}" class="form-control" />
+        </div>
 
-    <div class="form-group" style="min-width: 110px; margin-bottom: 0;">
-      <label for="pageSize">تعداد در صفحه:</label>
-      <select name="pageSize" id="pageSize" class="form-control">
-        <option value="20" {{#if (eq pagination.pageSize 20)}}selected{{/if}}>20</option>
-        <option value="50" {{#if (eq pagination.pageSize 50)}}selected{{/if}}>50</option>
-        <option value="100" {{#if (eq pagination.pageSize 100)}}selected{{/if}}>100</option>
-      </select>
-    </div>
+        <div class="form-group" style="margin-bottom: 0;">
+          <label class="form-label" for="maxAmount">حداکثر مبلغ (تومان):</label>
+          <input type="text" name="maxAmount" id="maxAmount" dir="ltr" inputmode="numeric" placeholder="مثلاً 5000000" value="{{maxAmount}}" class="form-control" />
+        </div>
 
-    <div style="display: flex; gap: 0.5rem;">
-      <button type="submit" class="btn btn-primary" style="height: 38px;">
-        <span>فیلتر و گزارش</span>
-      </button>
-      {{#if can.paymentsExport}}
-      <button type="submit" formaction="/spadmin/payments/export/excel" class="btn btn-secondary" style="height: 38px; display: inline-flex; align-items: center; gap: 0.4rem; background: #059669; border-color: #059669; color: white;">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-        <span>خروجی اکسل</span>
-      </button>
-      {{/if}}
+        <div class="form-group" style="margin-bottom: 0;">
+          <label class="form-label" for="edgeNodeId">نود مبدا:</label>
+          <select name="edgeNodeId" id="edgeNodeId" class="form-control" data-tom-select-off>
+            <option value="">همه نودها</option>
+            <option value="master" {{#if (eq edgeNodeId 'master')}}selected{{/if}}>سرور Master</option>
+            {{#each nodes}}
+              <option value="{{id}}" {{#if (eq id ../edgeNodeId)}}selected{{/if}}>{{title}}</option>
+            {{/each}}
+          </select>
+        </div>
+      </div>
+    </details>
+
+    <div class="payments-filter-footer">
+      <div class="form-group" style="min-width: 130px; margin-bottom: 0;">
+        <label class="form-label" for="pageSize">تعداد در صفحه:</label>
+        <select name="pageSize" id="pageSize" class="form-control" data-tom-select-off>
+          <option value="20" {{#if (eq pagination.pageSize 20)}}selected{{/if}}>20</option>
+          <option value="50" {{#if (eq pagination.pageSize 50)}}selected{{/if}}>50</option>
+          <option value="100" {{#if (eq pagination.pageSize 100)}}selected{{/if}}>100</option>
+        </select>
+      </div>
+
+      <div class="payments-filter-actions">
+        <button type="submit" class="btn btn-primary" style="height: 40px;">
+          <span>فیلتر و گزارش</span>
+        </button>
+        {{#if hasActiveFilters}}
+        <a href="/spadmin/payments" class="btn btn-secondary" style="height: 40px;">
+          <span>پاک کردن فیلترها</span>
+        </a>
+        {{/if}}
+        {{#if can.paymentsExport}}
+        <button type="submit" formaction="/spadmin/payments/export/excel" class="btn btn-secondary" style="height: 40px; display: inline-flex; align-items: center; gap: 0.4rem; background: #059669; border-color: #059669; color: white;">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          <span>خروجی اکسل</span>
+        </button>
+        {{/if}}
+      </div>
     </div>
   </form>
 </div>
@@ -110,11 +176,13 @@
       <thead>
         <tr>
           <th>فاکتور</th>
+          <th>نام پرداخت‌کننده</th>
+          <th>شماره موبایل</th>
           <th>فرم</th>
           <th>محصول</th>
           <th>مبلغ (تومان)</th>
           <th>وضعیت</th>
-          <th>کد پیگیری درگاه (RefID)</th>
+          <th>کد پیگیری (RefID)</th>
           <th>شماره کارت</th>
           <th>نود مبدا</th>
           <th>تاریخ ثبت / تایید</th>
@@ -127,7 +195,21 @@
         {{#each payments}}
         <tr>
           <td style="white-space: nowrap;">
-            <code dir="ltr">#{{invoiceNumber}}</code>
+            <code dir="ltr" title="{{id}}">#{{invoiceNumber}}</code>
+          </td>
+          <td>
+            {{#if payerName}}
+              <span class="payment-payer-name">{{payerName}}</span>
+            {{else}}
+              <span style="color: var(--text-muted); font-size: 0.8rem;">—</span>
+            {{/if}}
+          </td>
+          <td style="white-space: nowrap;">
+            {{#if payerMobile}}
+              <code dir="ltr" class="payment-mobile-code">{{payerMobile}}</code>
+            {{else}}
+              <span style="color: var(--text-muted); font-size: 0.8rem;">—</span>
+            {{/if}}
           </td>
           <td style="font-weight: 600;">
             {{formTitle}}
@@ -166,6 +248,9 @@
             {{else}}
               <span style="color: var(--text-muted); font-size: 0.8rem;">—</span>
             {{/if}}
+            {{#if payCode}}
+              <div class="payment-sub-meta" dir="ltr">کد درگاه: {{payCode}}</div>
+            {{/if}}
           </td>
           <td style="white-space: nowrap;">
             {{#if cardNumber}}
@@ -181,6 +266,9 @@
             <div>{{createdAtFa}}</div>
             {{#if verifiedAtFa}}
               <div style="font-size: 0.75rem; color: #10b981; margin-top: 0.2rem;">تایید: {{verifiedAtFa}}</div>
+            {{/if}}
+            {{#if showSettledAt}}
+              <div class="payment-sub-meta">تسویه: {{settledAtFa}}</div>
             {{/if}}
           </td>
           {{#if ../can.paymentsLeadInfo}}
@@ -198,7 +286,7 @@
         </tr>
         {{else}}
         <tr>
-          <td colspan="{{#if can.paymentsLeadInfo}}10{{else}}9{{/if}}" style="text-align: center; color: var(--text-muted); padding: 2rem;">
+          <td colspan="{{#if can.paymentsLeadInfo}}12{{else}}11{{/if}}" style="text-align: center; color: var(--text-muted); padding: 2rem;">
             هیچ پرداختی با شرایط انتخابی ثبت نشده است.
           </td>
         </tr>

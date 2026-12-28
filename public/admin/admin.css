@@ -4673,3 +4673,118 @@ tr.category-row:hover .category-hover-actions {
     width: 100%;
   }
 }
+
+/* --- Payments Filters & Payer Details --- */
+.payments-filter-form {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.payments-filter-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));
+  gap: 1rem;
+  align-items: end;
+}
+
+.payments-filter-wide {
+  grid-column: span 2;
+}
+
+.payments-filter-form .form-control {
+  padding: 0.65rem 0.9rem;
+  font-size: 0.9rem;
+}
+
+.payments-advanced-filters {
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-md);
+  background: rgba(15, 23, 42, 0.4);
+  padding: 0.85rem 1rem;
+}
+
+.payments-advanced-summary {
+  cursor: pointer;
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--accent-primary);
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  user-select: none;
+}
+
+.payments-advanced-summary::-webkit-details-marker {
+  display: none;
+}
+
+.payments-advanced-summary::after {
+  content: '+';
+  font-size: 1.1rem;
+  line-height: 1;
+  color: var(--text-muted);
+}
+
+.payments-advanced-filters[open] .payments-advanced-summary::after {
+  content: '−';
+  color: var(--accent-primary);
+}
+
+.payments-filter-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 1rem;
+  padding-top: 0.25rem;
+}
+
+.payments-filter-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.payment-payer-name {
+  font-weight: 600;
+  color: var(--text-main);
+  white-space: nowrap;
+}
+
+.payment-mobile-code {
+  font-family: monospace;
+  font-size: 0.85rem;
+  font-weight: 600;
+  display: inline-block;
+  padding: 0.15rem 0.45rem;
+}
+
+.payment-sub-meta {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  margin-top: 0.2rem;
+}
+
+@media (max-width: 900px) {
+  .payments-filter-wide {
+    grid-column: span 1;
+  }
+}
+
+@media (max-width: 640px) {
+  .payments-filter-footer {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .payments-filter-actions {
+    width: 100%;
+  }
+
+  .payments-filter-actions .btn {
+    flex: 1;
+  }
+}

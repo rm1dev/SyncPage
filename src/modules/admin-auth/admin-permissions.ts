@@ -51,13 +51,15 @@ export const ADMIN_PERMISSION_DEFINITIONS: readonly AdminPermissionDefinition[] 
     {
       key: AdminPermission.PAYMENTS_VIEW,
       label: 'مشاهده پرداخت‌ها',
-      description: 'مشاهده لیست تراکنش‌ها، آمار خلاصه و فیلتر پرداخت‌ها',
+      description:
+        'مشاهده نام و شماره موبایل پرداخت‌کننده، جزئیات تراکنش‌ها، آمار خلاصه و فیلتر روی همه فیلدها و تاریخ',
       group: 'پرداخت‌ها',
     },
     {
       key: AdminPermission.PAYMENTS_EXPORT,
       label: 'خروجی اکسل پرداخت‌ها',
-      description: 'دانلود فایل اکسل از لیست تراکنش‌های پرداخت',
+      description:
+        'دانلود فایل اکسل از لیست تراکنش‌ها شامل نام، شماره موبایل، جزئیات پرداخت و فیلترهای اعمال‌شده',
       group: 'پرداخت‌ها',
     },
   ];
@@ -70,7 +72,8 @@ export const ADMIN_PERMISSION_PRESETS: readonly AdminPermissionPreset[] = [
   {
     id: 'payments_view_only',
     label: 'فقط مشاهده پرداخت‌ها',
-    description: 'دسترسی فقط-خواندنی به لیست و آمار پرداخت‌ها',
+    description:
+      'دسترسی فقط-خواندنی به نام، شماره موبایل، اطلاعات پرداخت، آمار و فیلترها',
     permissions: [AdminPermission.PAYMENTS_VIEW],
     permissionsCsv: 'payments:view',
   },
